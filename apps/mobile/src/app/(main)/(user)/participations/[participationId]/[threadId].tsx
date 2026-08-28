@@ -8,7 +8,7 @@ import { colors, theme } from '../../../../../styles/theme';
 import { getActivityTheme } from '../../../../../styles/activityTheme';
 import { useMySubmissions, useSubmitActivityRound } from '../../../../../hooks/useEvents';
 import { renderActivitySubmissionForm } from '../../../../../components/activities/FormRegistry';
-import { uploadToCloudinary } from '../../../../../utils/cloudinary';
+import { uploadSubmissionPhoto } from '../../../../../utils/upload';
 
 export default function ParticipationThreadScreen() {
   const router = useRouter();
@@ -51,9 +51,9 @@ export default function ParticipationThreadScreen() {
     try {
       let finalFormData = { ...formData };
       
-      // If photoBase64 exists, upload it directly to Cloudinary as a data URI
+      // If photoBase64 exists, upload it straight to Supabase Storage
       if (finalFormData.photoBase64) {
-        const cloudUrl = await uploadToCloudinary(finalFormData.photoBase64);
+        const cloudUrl = await uploadSubmissionPhoto(finalFormData.photoBase64);
         finalFormData.photoUrl = cloudUrl; // Save the secure URL to the DB
       }
       
