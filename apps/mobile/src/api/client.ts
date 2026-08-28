@@ -1,5 +1,6 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useProfileStore } from '../store/profileStore';
 import { Platform } from 'react-native';
 
 // For Android emulator, localhost is 10.0.2.2. For iOS simulator/web, it's localhost.
@@ -63,6 +64,8 @@ apiClient.interceptors.response.use(
     if (error.response?.status === 401) {
       try {
         await AsyncStorage.removeItem('jwt_token');
+        // The selected profile belongs to the session being discarded.
+        useProfileStore.getState().clearActiveProfile();
         // A full app redirection would normally happen via a global state mechanism 
         // or an Expo Router navigation ref, but clearing the token ensures the next 
         // boot throws them to the login screen.

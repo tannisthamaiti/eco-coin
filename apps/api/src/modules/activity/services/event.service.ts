@@ -175,6 +175,25 @@ export class EventService {
     return deletedEvent;
   }
 
+  /**
+   * The signed-in user's own profile.
+   *
+   * Every caller that needs an accountId must go through this. Reading it from
+   * the request instead -- body or query -- is what let one account act as, and
+   * read the data of, another.
+   */
+  async resolveOwnProfile(userId: string) {
+    const [profile] = await db
+      .select({ accountId: userProfiles.accountId, status: userProfiles.status })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, userId));
+
+    if (!profile) {
+      throw new ApiError(400, "Create a profile first");
+    }
+    return profile;
+  }
+
   async participateInEvent(eventId: string, userId: string, data: CreateEventParticipationDto) {
     // 1. Ensure event exists and is active
     const [event] = await db
@@ -210,7 +229,22 @@ export class EventService {
       throw new ApiError(400, verification.message || "You do not meet the eligibility criteria for this event.");
     }
     
-    const accountId = data.accountId;
+    // The account id is resolved from the authenticated user, NOT taken from
+    // the request body.
+    //
+    // It used to be `data.accountId`, trusted as sent. That let any signed-in
+    // user participate as somebody else's profile simply by naming it -- and
+    // because the duplicate check below keys on accountId, it also let them
+    // block that person from ever participating. It misfired in ordinary use
+    // too: a client holding a stale accountId after switching accounts wrote
+    // one user's participation against another's profile.
+    const ownProfile = await this.resolveOwnProfile(userId);
+
+    if (ownProfile.status !== 'APPROVED') {
+      throw new ApiError(403, "Your profile is still being verified");
+    }
+
+    const accountId = ownProfile.accountId;
 
     // 3. Ensure profile hasn't already participated
     const [existing] = await db.select().from(eventParticipations)

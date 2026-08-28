@@ -156,6 +156,9 @@ export default function UserEventDetailScreen() {
                     alert("No active profile selected");
                     return;
                   }
+                  // The server resolves the account from the token and ignores
+                  // this value; it is sent only because the DTO still requires
+                  // the field.
                   participateMutation.mutate({ accountId: activeProfileId, participationData }, {
                     onSuccess: () => {
                       alert("Successfully applied!");

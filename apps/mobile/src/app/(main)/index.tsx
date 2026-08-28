@@ -9,14 +9,23 @@ import { Button } from '../../components/Button';
 import { theme } from '../../styles/theme';
 import { useUserProfiles } from '../../hooks/useUser';
 import { useProfileStore } from '../../store/profileStore';
+import { useQueryClient } from '@tanstack/react-query';
 
 export default function ProfileScreen() {
   const router = useRouter();
   const { data, isLoading, error } = useUserProfiles();
-  const { activeProfileId, setActiveProfile } = useProfileStore();
+  const { activeProfileId, setActiveProfile, clearActiveProfile } = useProfileStore();
+  const queryClient = useQueryClient();
 
   const handleLogout = async () => {
     await AsyncStorage.removeItem('jwt_token');
+    // activeProfileId is persisted to AsyncStorage, so without this it survives
+    // logout and the next account inherits the previous one's account id --
+    // which is how one user's participation ended up filed against another's
+    // profile, and why "my participations" came back empty for them.
+    clearActiveProfile();
+    // Cached responses belong to the account that fetched them.
+    queryClient.clear();
     router.replace('/(auth)/login');
   };
 

@@ -87,10 +87,11 @@ export class EventController {
   async getMyParticipations(req: Request, res: Response, next: NextFunction) {
     try {
       const query = EventSearchQuerySchema.parse(req.query);
-      if (!query.accountId) {
-        throw new ApiError(400, "accountId is required in query");
-      }
-      const result = await eventService.getMyParticipations(query.accountId, query);
+      // The accountId is whoever is signed in -- NOT the ?accountId= the client
+      // sends. Honouring that parameter meant any user could read another
+      // user's participations just by naming their account.
+      const { accountId } = await eventService.resolveOwnProfile((req as any).user.userId);
+      const result = await eventService.getMyParticipations(accountId, query);
       res.status(200).json({ success: true, ...result });
     } catch (error) {
       next(error);
@@ -109,9 +110,8 @@ export class EventController {
 
   async getMySubmissions(req: Request, res: Response, next: NextFunction) {
     try {
-      const accountId = req.query.accountId as string;
-      if (!accountId) throw new ApiError(400, "accountId query parameter is required");
-      
+      // Same rule as getMyParticipations: resolved from the token, not the query.
+      const { accountId } = await eventService.resolveOwnProfile((req as any).user.userId);
       const result = await eventService.getMySubmissions(accountId, req.params.participationId as string);
       res.status(200).json({ success: true, data: result });
     } catch (error) {
@@ -122,7 +122,9 @@ export class EventController {
   async createSubmissionThread(req: Request, res: Response, next: NextFunction) {
     try {
       const dto = CreateSubmissionThreadSchema.parse(req.body);
-      const result = await eventService.createSubmissionThread(dto.accountId, req.params.participationId as string, dto);
+      // dto.accountId is ignored: a submission belongs to whoever is signed in.
+      const { accountId } = await eventService.resolveOwnProfile((req as any).user.userId);
+      const result = await eventService.createSubmissionThread(accountId, req.params.participationId as string, dto);
       res.status(201).json({ success: true, data: result });
     } catch (error) {
       next(error);
