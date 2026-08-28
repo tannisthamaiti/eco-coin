@@ -35,9 +35,12 @@ export const TreePlantationVersion0_1 = {
           allowedDistricts: {
             type: "array",
             title: "Allowed Districts",
-            description: "List of districts where users are eligible to participate.",
+            description: "Districts where households may take part.",
             items: { type: "string" },
-            minItems: 1
+            minItems: 1,
+            // Renders as a state -> district picker rather than a comma
+            // separated text box. See SchemaForm.
+            meta: { requiresDistricts: true }
           },
           minAge: { type: "number", title: "Minimum Age", default: 18, minimum: 1 },
           maxAge: { type: "number", title: "Maximum Age", default: 100, minimum: 1 }

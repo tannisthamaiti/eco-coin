@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, TouchableOpacity, TextInput, Switch, Modal, ScrollView, Image, Platform } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { DistrictPicker } from './DistrictPicker';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from './Text';
 import { colors, theme } from '../styles/theme';
@@ -209,6 +210,27 @@ export function SchemaForm({ schema, data, onChange }: SchemaFormProps) {
               {value ? 'File Selected' : 'Tap to Upload File'}
             </Text>
           </TouchableOpacity>
+        </View>
+      );
+    }
+
+    // DISTRICTS -- must come before the generic array branch, which would
+    // otherwise render this as a comma-separated text box.
+    if (fieldSchema.meta?.requiresDistricts) {
+      return (
+        <View key={key} style={styles.fieldContainer}>
+          <Text variant="subheading" color="text" style={styles.fieldLabel}>
+            {fieldSchema.title || key} {isRequired ? '*' : ''}
+          </Text>
+          {fieldSchema.description && (
+            <Text variant="small" color="textSecondary" style={styles.fieldDesc}>
+              {fieldSchema.description}
+            </Text>
+          )}
+          <DistrictPicker
+            value={Array.isArray(value) ? value : []}
+            onChange={(next) => onChange(key, next)}
+          />
         </View>
       );
     }
