@@ -97,3 +97,26 @@ export const reviewActivityRound = async (participationId: string, threadId: str
   const response = await apiClient.patch<{ data: EventSubmissionThreadDto }>(`/activities/participations/${participationId}/submissions/${threadId}/rounds/${submissionId}/review`, data);
   return response.data;
 };
+
+export type DuplicateMatch = {
+  round_id: string;
+  submission_id: string;
+  event_id: string;
+  user_id: string;
+  user_name: string;
+  account_id: string;
+  photo_url: string;
+  created_at: string;
+  /** Differing bits out of 64. Null means one side had no hash. */
+  hash_distance: number | null;
+  /** Null means one side had no location. */
+  metres_apart: number | null;
+  same_household: boolean;
+};
+
+export const getRoundDuplicates = async (
+  roundId: string,
+): Promise<{ data: { checked: boolean; matches: DuplicateMatch[] } }> => {
+  const response = await apiClient.get(`/activities/submissions/rounds/${roundId}/duplicates`);
+  return response.data;
+};

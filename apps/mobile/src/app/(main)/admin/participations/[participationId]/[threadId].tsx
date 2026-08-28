@@ -8,6 +8,7 @@ import { colors, theme } from '../../../../../styles/theme';
 import { TreePlantationVersion0_1 } from '@repo/shared';
 import { useAdminSubmissions, useReviewActivityRound } from '../../../../../hooks/useEvents';
 import { renderActivityRewardForm } from '../../../../../components/activities/FormRegistry';
+import { DuplicateNotice } from '../../../../../components/DuplicateNotice';
 
 export default function AdminReviewThreadScreen() {
   const router = useRouter();
@@ -207,6 +208,10 @@ export default function AdminReviewThreadScreen() {
                       })}
                     </View>
                     
+                    {/* Similar photos already submitted. Advisory -- see
+                        DuplicateNotice for why it is worded as an observation. */}
+                    {item.data?.photoUrl && <DuplicateNotice roundId={item.id} />}
+
                     <View style={styles.bubbleFooter}>
                       <Text variant="small" style={{ fontSize: 10, color: 'rgba(0,0,0,0.5)' }}>{timeString}</Text>
                       {item.status === 'APPROVED' && <Ionicons name="checkmark-done" size={14} color="#166534" style={{ marginLeft: 4 }} />}

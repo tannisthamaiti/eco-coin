@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { createEvent, getActiveEvents, getEventById, updateEvent, deleteEvent, getPublicActiveEvents, getPublicEventById, participateInEvent, getMyParticipations, getEventParticipants, getMySubmissions, createSubmissionThread, submitActivityRound, updateActivityRound, getAdminSubmissions, reviewActivityRound, getAllEventSubmissions } from '../api/event.api';
+import { createEvent, getActiveEvents, getEventById, updateEvent, deleteEvent, getPublicActiveEvents, getPublicEventById, participateInEvent, getMyParticipations, getEventParticipants, getMySubmissions, createSubmissionThread, submitActivityRound, updateActivityRound, getAdminSubmissions, reviewActivityRound, getAllEventSubmissions, getRoundDuplicates } from '../api/event.api';
 import { CreateEventDto, UpdateEventDto, EventSearchQueryDto, CreateEventParticipationDto, CreateSubmissionThreadDto, CreateSubmissionRoundDto, UpdateSubmissionRoundDto, ReviewSubmissionDto } from '@repo/shared';
 import { useProfileStore } from '../store/profileStore';
 
@@ -18,6 +18,7 @@ export const eventKeys = {
   eventParticipants: (id: string, query?: EventSearchQueryDto) => [...eventKeys.all, 'participants', id, query] as const,
   mySubmissions: (participationId: string, accountId: string) => [...eventKeys.all, 'mySubmissions', participationId, accountId] as const,
   adminSubmissions: (participationId: string) => [...eventKeys.all, 'adminSubmissions', participationId] as const,
+  roundDuplicates: (roundId: string) => [...eventKeys.all, 'roundDuplicates', roundId] as const,
   allEventSubmissions: (eventId: string, query?: EventSearchQueryDto) => [...eventKeys.all, 'allEventSubmissions', eventId, query] as const,
 };
 
@@ -191,5 +192,22 @@ export function useInfiniteAllEventSubmissions(eventId: string, search?: string)
       return undefined;
     },
     enabled: !!eventId,
+  });
+}
+
+/**
+ * Earlier photos resembling this round's, for the reviewer.
+ *
+ * Advisory only. Hashing happens after a submission is stored and is not
+ * awaited, so a photo taken seconds ago may not be recorded yet -- staleTime
+ * is short rather than zero so opening a thread does not refetch per round on
+ * every render.
+ */
+export function useRoundDuplicates(roundId: string, enabled = true) {
+  return useQuery({
+    queryKey: eventKeys.roundDuplicates(roundId),
+    queryFn: () => getRoundDuplicates(roundId),
+    enabled: enabled && !!roundId,
+    staleTime: 30_000,
   });
 }
