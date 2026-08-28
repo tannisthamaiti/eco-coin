@@ -1,0 +1,9 @@
+{
+  "extends": "@repo/typescript-config/express.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "types": ["jest", "node"]
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist"]
+}

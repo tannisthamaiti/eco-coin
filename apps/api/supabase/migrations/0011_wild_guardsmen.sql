@@ -1,0 +1,2 @@
+ALTER TABLE "event_submissions" ADD COLUMN "name" varchar(255) NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "event_submissions_unique_name_idx" ON "event_submissions" USING btree ("participation_id","name");

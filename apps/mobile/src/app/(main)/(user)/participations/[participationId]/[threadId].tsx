@@ -1,0 +1,313 @@
+import React from 'react';
+import { View, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, Alert, Image, Modal, ScrollView } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { Text } from '../../../../../components/Text';
+import { colors, theme } from '../../../../../styles/theme';
+import { getActivityTheme } from '../../../../../styles/activityTheme';
+import { useMySubmissions, useSubmitActivityRound } from '../../../../../hooks/useEvents';
+import { renderActivitySubmissionForm } from '../../../../../components/activities/FormRegistry';
+import { uploadToCloudinary } from '../../../../../utils/cloudinary';
+
+export default function ParticipationThreadScreen() {
+  const router = useRouter();
+  const { participationId, threadId, typeIdentifier } = useLocalSearchParams<{ participationId: string, threadId: string, typeIdentifier: string }>();
+  // We need to fetch the event to get the exact version for the user.
+  // Wait, does the user thread have access to the version? Yes, through useMySubmissions.
+  const version = '0.1'; // Fallback if missing, currently we don't return version in getMySubmissions
+  
+  const actTheme = getActivityTheme(typeIdentifier);
+  
+  const [isModalVisible, setIsModalVisible] = React.useState(false);
+  const [activePhotoUrl, setActivePhotoUrl] = React.useState<string | null>(null);
+  const [imageViewerVisible, setImageViewerVisible] = React.useState(false);
+  const [formData, setFormData] = React.useState<Record<string, any>>({});
+  
+  const flatListRef = React.useRef<FlatList>(null);
+  
+  const { data: response, isLoading, isError, refetch } = useMySubmissions(participationId);
+  const { mutate: submitRound, isPending: isSubmitting } = useSubmitActivityRound(participationId, threadId);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      refetch();
+    }, [refetch])
+  );
+
+  const threads = response?.data || [];
+  const thread = threads.find(t => t.id === threadId);
+  const history = thread?.history || [];
+
+  const handleNewSubmission = async () => {
+    // Basic required field validation based on the custom form
+    if (typeIdentifier === 'TREE_PLANTATION') {
+      if (!formData.photoUrl || !formData.latitude || !formData.longitude) {
+        Alert.alert("Missing Fields", "Please provide a photo and fetch your location.");
+        return;
+      }
+    }
+
+    try {
+      let finalFormData = { ...formData };
+      
+      // If photoBase64 exists, upload it directly to Cloudinary as a data URI
+      if (finalFormData.photoBase64) {
+        const cloudUrl = await uploadToCloudinary(finalFormData.photoBase64);
+        finalFormData.photoUrl = cloudUrl; // Save the secure URL to the DB
+      }
+      
+      // Don't send the massive base64 string to the DB
+      delete finalFormData.photoBase64;
+
+      submitRound(finalFormData, {
+        onSuccess: () => {
+          setIsModalVisible(false);
+          setFormData({});
+        }
+      });
+    } catch (error: any) {
+      Alert.alert("Upload Failed", error.message || "Failed to upload image.");
+    }
+  };
+
+  if (!thread && !isLoading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <Text>Thread not found</Text>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      {actTheme.backgroundImage && (
+        <Image 
+          source={actTheme.backgroundImage} 
+          style={styles.bgImage} 
+          resizeMode="cover"
+        />
+      )}
+      <SafeAreaView style={styles.safeArea} edges={['top']}>
+        <View style={styles.header}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+            <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+              <Ionicons name="arrow-back" size={24} color={colors.text} />
+            </TouchableOpacity>
+            <View style={styles.headerIconBox}>
+              <Ionicons name="leaf" size={20} color={actTheme.secondaryColor} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text variant="heading" color="text" numberOfLines={1} style={{ fontSize: 18 }}>
+                {thread?.name || 'Thread'}
+              </Text>
+              <Text variant="small" color="textSecondary">
+                {history.length} round{history.length !== 1 ? 's' : ''} submitted
+              </Text>
+            </View>
+          </View>
+        </View>
+
+      {isLoading ? (
+        <View style={styles.centerContent}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      ) : isError ? (
+        <View style={styles.centerContent}>
+          <Text variant="paragraph" color="error">Failed to load thread.</Text>
+        </View>
+      ) : (
+        <FlatList
+          ref={flatListRef}
+          onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
+          onLayout={() => flatListRef.current?.scrollToEnd({ animated: false })}
+          data={history}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          inverted={false}
+          renderItem={({ item, index }) => {
+            const getBubbleColor = () => {
+              if (item.status === 'APPROVED') return '#DCFCE7';
+              if (item.status === 'REJECTED') return '#FEE2E2';
+              return '#FEF9C3'; // PENDING
+            };
+
+            const timeString = new Date(item.submittedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            const dateString = new Date(item.submittedAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+            
+            let showDate = false;
+            if (index === 0) {
+              showDate = true;
+            } else {
+              const prevDateString = new Date(history[index - 1].submittedAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+              if (dateString !== prevDateString) {
+                showDate = true;
+              }
+            }
+
+            return (
+              <View style={{ marginBottom: theme.spacing.lg }}>
+                {/* Central date bubble */}
+                {showDate && (
+                  <View style={styles.systemBubble}>
+                    <Text variant="small" color="textSecondary">{dateString}</Text>
+                  </View>
+                )}
+
+                {/* User's Submission Bubble */}
+                <View style={styles.chatBubbleContainer}>
+                  <View style={[styles.chatBubble, { backgroundColor: getBubbleColor() }]}>
+                    {/* Render Image if photoUrl exists */}
+                    {item.data?.photoUrl && (
+                      <TouchableOpacity onPress={() => {
+                        setActivePhotoUrl(item.data.photoUrl);
+                        setImageViewerVisible(true);
+                      }}>
+                        <Image 
+                          source={{ uri: item.data.photoUrl }} 
+                          style={styles.chatImage} 
+                          resizeMode="cover"
+                        />
+                      </TouchableOpacity>
+                    )}
+                    
+                    {/* Render text details */}
+                    <View style={styles.dataBox}>
+                      {Object.entries(item.data).map(([k, v]) => {
+                        if (k === 'photoUrl') return null; // Already rendered as image
+                        return (
+                          <Text key={k} variant="small" color="text" style={{ marginBottom: 2 }}>
+                            <Text style={{ fontWeight: 'bold' }}>{k}: </Text>
+                            {String(v)}
+                          </Text>
+                        );
+                      })}
+                    </View>
+                    
+                    <View style={styles.bubbleFooter}>
+                      <Text variant="small" style={{ fontSize: 10, color: 'rgba(0,0,0,0.5)' }}>{timeString}</Text>
+                      {item.status === 'APPROVED' && <Ionicons name="checkmark-done" size={14} color="#166534" style={{ marginLeft: 4 }} />}
+                      {item.status === 'PENDING' && <Ionicons name="time-outline" size={14} color="#854D0E" style={{ marginLeft: 4 }} />}
+                      {item.status === 'REJECTED' && <Ionicons name="close-circle" size={14} color="#991B1B" style={{ marginLeft: 4 }} />}
+                    </View>
+                  </View>
+                </View>
+
+                {/* Admin Note Bubble */}
+                {item.verifierResponse?.note && (
+                  <View style={styles.adminBubbleContainer}>
+                    <View style={styles.adminBubble}>
+                      <Text variant="small" color="text" style={{ fontWeight: 'bold', marginBottom: 2 }}>Admin Note</Text>
+                      <Text variant="paragraph" color="text">
+                        {item.verifierResponse.note}
+                      </Text>
+                      <View style={styles.bubbleFooter}>
+                        <Text variant="small" style={{ fontSize: 10, color: 'rgba(0,0,0,0.5)' }}>{timeString}</Text>
+                      </View>
+                    </View>
+                  </View>
+                )}
+              </View>
+            );
+          }}
+          ListEmptyComponent={
+            <View style={styles.centerContent}>
+              <View style={styles.emptyBubble}>
+                <Text variant="paragraph" color="textSecondary" style={{ textAlign: 'center' }}>No submissions yet. Tap 'Submit Round' to begin.</Text>
+              </View>
+            </View>
+          }
+        />
+      )}
+
+      {/* Full Width Bottom Button */}
+      <View style={styles.bottomBar}>
+        <TouchableOpacity 
+          style={[styles.fullWidthBtn, { backgroundColor: actTheme.primaryColor }]} 
+          onPress={() => setIsModalVisible(true)}
+        >
+          <Text variant="paragraph" color="white" style={{ fontWeight: '600', marginRight: 8 }}>Submit New Round</Text>
+          <Ionicons name="add-circle-outline" size={24} color={colors.white} />
+        </TouchableOpacity>
+      </View>
+
+      <Modal visible={isModalVisible} animationType="slide" presentationStyle="pageSheet">
+        <SafeAreaView style={styles.modalContainer}>
+          <View style={styles.modalHeader}>
+            <Text variant="heading" color="text">New Submission</Text>
+            <TouchableOpacity onPress={() => setIsModalVisible(false)}>
+              <Ionicons name="close" size={24} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+          <ScrollView style={styles.modalBody}>
+            {renderActivitySubmissionForm(typeIdentifier, version, formData, (key, val) => setFormData(p => ({ ...p, [key]: val })))}
+          </ScrollView>
+          <View style={styles.modalFooter}>
+            <TouchableOpacity 
+              style={[styles.submitBtn, { backgroundColor: actTheme.primaryColor }, isSubmitting && styles.submitBtnDisabled]} 
+              onPress={handleNewSubmission}
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? (
+                <ActivityIndicator color={colors.white} />
+              ) : (
+                <Text variant="paragraph" color="white" style={{ fontWeight: '600' }}>Submit</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Image Viewer Modal */}
+      <Modal visible={imageViewerVisible} animationType="fade" transparent={true} onRequestClose={() => setImageViewerVisible(false)}>
+        <View style={styles.imageViewerContainer}>
+          <TouchableOpacity style={styles.imageViewerCloseBtn} onPress={() => setImageViewerVisible(false)}>
+            <Ionicons name="close" size={30} color="#fff" />
+          </TouchableOpacity>
+          {activePhotoUrl && (
+            <Image 
+              source={{ uri: activePhotoUrl }} 
+              style={styles.imageViewerImage} 
+              resizeMode="contain"
+            />
+          )}
+        </View>
+      </Modal>
+
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#F8FAFC' },
+  safeArea: { flex: 1 },
+  bgImage: { position: 'absolute', bottom: 0, width: '100%', height: '100%', opacity: 1 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.spacing.xl, paddingTop: theme.spacing.lg, paddingBottom: theme.spacing.md, backgroundColor: 'transparent' },
+  backBtn: { padding: theme.spacing.sm, marginLeft: -theme.spacing.sm },
+  centerContent: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: theme.spacing.xl },
+  listContent: { paddingHorizontal: theme.spacing.md, paddingBottom: theme.spacing.xl, paddingTop: theme.spacing.md },
+  systemBubble: { alignSelf: 'center', backgroundColor: 'rgba(255,255,255,0.85)', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 16, marginBottom: theme.spacing.md },
+  chatBubbleContainer: { alignItems: 'flex-end', marginBottom: theme.spacing.xs },
+  chatBubble: { borderRadius: 12, borderBottomRightRadius: 4, padding: 8, paddingBottom: 4, maxWidth: '85%', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 1, elevation: 1 },
+  chatImage: { width: 240, height: 160, borderRadius: 8, marginBottom: 6, backgroundColor: '#E2E8F0' },
+  adminBubbleContainer: { alignItems: 'flex-start', marginTop: 4 },
+  adminBubble: { backgroundColor: colors.white, borderRadius: 12, borderTopLeftRadius: 4, padding: 10, paddingBottom: 6, maxWidth: '85%', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 1, elevation: 1 },
+  bubbleFooter: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', marginTop: 4 },
+  emptyBubble: { backgroundColor: 'rgba(255,255,255,0.7)', padding: 12, borderRadius: 16 },
+  dataBox: { marginTop: 2 },
+  bottomBar: { padding: theme.spacing.lg, paddingBottom: theme.spacing.xl, backgroundColor: 'transparent' },
+  fullWidthBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 14, borderRadius: theme.borderRadius.full, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 4, elevation: 4 },
+  modalContainer: { flex: 1, backgroundColor: '#F8FAFC' },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: theme.spacing.xl, backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: colors.border },
+  modalBody: { flex: 1, padding: theme.spacing.xl },
+  modalFooter: { padding: theme.spacing.xl, backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: colors.border },
+  submitBtn: { padding: theme.spacing.md, borderRadius: theme.borderRadius.md, alignItems: 'center' },
+  submitBtnDisabled: { opacity: 0.6 },
+  headerIconBox: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#F0FDF4', justifyContent: 'center', alignItems: 'center', marginRight: 12, marginLeft: 8 },
+  
+  // Image Viewer styles
+  imageViewerContainer: { flex: 1, backgroundColor: 'rgba(0,0,0,0.9)', justifyContent: 'center', alignItems: 'center' },
+  imageViewerCloseBtn: { position: 'absolute', top: 50, right: 20, zIndex: 10, padding: 10 },
+  imageViewerImage: { width: '100%', height: '80%' },
+});

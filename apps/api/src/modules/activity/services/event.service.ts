@@ -1,0 +1,700 @@
+import { db } from "../../../db/index.js";
+import { events, activityVersions, activityTypes, eventParticipations, eventSubmissions } from "../schema/activity.schema.js";
+import { users } from "../../user/schema/user.schema.js";
+import { userProfiles } from "../../user/schema/profile.schema.js";
+import { eq, and, gt, or, isNull, ilike, desc, count, gte, lte } from "drizzle-orm";
+import { ApiError } from "../../../utils/api-response.js";
+import { CreateEventDto, UpdateEventDto, EventSearchQueryDto, CreateEventParticipationDto, verifyParticipation, verifySubmission, CreateSubmissionThreadDto, CreateSubmissionRoundDto, UpdateSubmissionRoundDto, ReviewSubmissionDto } from "@repo/shared";
+import crypto from "crypto";
+
+export class EventService {
+  async createEvent(data: CreateEventDto) {
+    const [newEvent] = await db.insert(events).values({
+      activityVersionId: data.activityVersionId,
+      title: data.title,
+      description: data.description,
+      creationData: data.creationData,
+      eligibilityRules: data.eligibilityRules,
+      startDate: data.startDate ? new Date(data.startDate) : undefined,
+      endDate: data.endDate ? new Date(data.endDate) : undefined,
+    }).returning();
+    return newEvent;
+  }
+
+  private buildEventConditions(query: EventSearchQueryDto) {
+    const now = new Date();
+    const conditions = [
+      eq(events.isActive, true),
+      or(isNull(events.endDate), gt(events.endDate, now))!
+    ];
+
+    if (query.search) {
+      conditions.push(
+        or(
+          ilike(events.title, `%${query.search}%`),
+          ilike(events.description, `%${query.search}%`)
+        )!
+      );
+    }
+    
+    if (query.startDate) {
+      conditions.push(gte(events.startDate, new Date(query.startDate)));
+    }
+    
+    if (query.endDate) {
+      conditions.push(lte(events.endDate, new Date(query.endDate)));
+    }
+    
+    return conditions;
+  }
+
+  async getActiveEvents(query: EventSearchQueryDto) {
+    const page = Number(query.page || 1);
+    const limit = Number(query.limit || 10);
+    const offset = (page - 1) * limit;
+    
+    const conditions = this.buildEventConditions(query);
+
+    const [totalRes] = await db.select({ count: count() }).from(events).where(and(...conditions));
+    const total = totalRes?.count ?? 0;
+
+    const data = await db.select().from(events)
+      .where(and(...conditions))
+      .orderBy(desc(events.createdAt))
+      .limit(limit)
+      .offset(offset);
+
+    return {
+      data,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(Number(total) / limit)
+      }
+    };
+  }
+
+  async getPublicActiveEvents(query: EventSearchQueryDto) {
+    const page = Number(query.page || 1);
+    const limit = Number(query.limit || 10);
+    const offset = (page - 1) * limit;
+    
+    const conditions = this.buildEventConditions(query);
+
+    const [totalRes] = await db.select({ count: count() }).from(events).where(and(...conditions));
+    const total = totalRes?.count ?? 0;
+
+    const dataRows = await db.select({
+      id: events.id,
+      title: events.title,
+      description: events.description,
+      startDate: events.startDate,
+      endDate: events.endDate,
+      createdAt: events.createdAt,
+      participationSchema: activityVersions.participationSchema,
+      activityTypeIdentifier: activityTypes.typeIdentifier
+    })
+      .from(events)
+      .innerJoin(activityVersions, eq(events.activityVersionId, activityVersions.id))
+      .innerJoin(activityTypes, eq(activityVersions.activityTypeId, activityTypes.id))
+      .where(and(...conditions))
+      .orderBy(desc(events.createdAt))
+      .limit(limit)
+      .offset(offset);
+
+    const data = dataRows.map(row => ({
+      ...row,
+      startDate: row.startDate.toISOString(),
+      endDate: row.endDate ? row.endDate.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+    }));
+
+    return {
+      data,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(Number(total) / limit)
+      }
+    };
+  }
+
+  async getEventById(eventId: string) {
+    const [event] = await db.select().from(events).where(eq(events.id, eventId));
+    if (!event) throw new ApiError(404, "Event not found");
+    return event;
+  }
+
+  async getPublicEventById(eventId: string) {
+    const [eventRow] = await db.select({
+      id: events.id,
+      title: events.title,
+      description: events.description,
+      startDate: events.startDate,
+      endDate: events.endDate,
+      createdAt: events.createdAt,
+      participationSchema: activityVersions.participationSchema,
+      activityTypeIdentifier: activityTypes.typeIdentifier
+    })
+      .from(events)
+      .innerJoin(activityVersions, eq(events.activityVersionId, activityVersions.id))
+      .innerJoin(activityTypes, eq(activityVersions.activityTypeId, activityTypes.id))
+      .where(and(eq(events.id, eventId), eq(events.isActive, true)));
+
+    if (!eventRow) throw new ApiError(404, "Event not found");
+    
+    return {
+      ...eventRow,
+      startDate: eventRow.startDate.toISOString(),
+      endDate: eventRow.endDate ? eventRow.endDate.toISOString() : null,
+      createdAt: eventRow.createdAt.toISOString(),
+    };
+  }
+
+  async updateEvent(eventId: string, data: UpdateEventDto) {
+    const event = await this.getEventById(eventId);
+    
+    // Can only PATCH before startDate
+    if (new Date() >= event.startDate) {
+      throw new ApiError(400, "Cannot update event after it has started");
+    }
+
+    const [updatedEvent] = await db.update(events).set({
+      ...data,
+      startDate: data.startDate ? new Date(data.startDate) : undefined,
+      endDate: data.endDate ? new Date(data.endDate) : undefined,
+    }).where(eq(events.id, eventId)).returning();
+    return updatedEvent;
+  }
+
+  async deleteEvent(eventId: string) {
+    const [deletedEvent] = await db.update(events).set({ isActive: false }).where(eq(events.id, eventId)).returning();
+    if (!deletedEvent) throw new ApiError(404, "Event not found");
+    return deletedEvent;
+  }
+
+  async participateInEvent(eventId: string, userId: string, data: CreateEventParticipationDto) {
+    // 1. Ensure event exists and is active
+    const [event] = await db
+      .select({
+        id: events.id,
+        isActive: events.isActive,
+        eligibilityRules: events.eligibilityRules,
+        typeIdentifier: activityTypes.typeIdentifier,
+        version: activityVersions.version
+      })
+      .from(events)
+      .innerJoin(activityVersions, eq(events.activityVersionId, activityVersions.id))
+      .innerJoin(activityTypes, eq(activityVersions.activityTypeId, activityTypes.id))
+      .where(eq(events.id, eventId));
+
+    if (!event) {
+      throw new ApiError(404, "Event not found");
+    }
+
+    if (!event.isActive) {
+      throw new ApiError(400, "Cannot participate in an inactive event");
+    }
+    
+    // 2. Validate eligibility using shared verifiers
+    const verification = verifyParticipation(
+      event.typeIdentifier,
+      event.version,
+      event.eligibilityRules as Record<string, any>,
+      data.participationData
+    );
+
+    if (!verification.isValid) {
+      throw new ApiError(400, verification.message || "You do not meet the eligibility criteria for this event.");
+    }
+    
+    const accountId = data.accountId;
+
+    // 3. Ensure profile hasn't already participated
+    const [existing] = await db.select().from(eventParticipations)
+      .where(and(eq(eventParticipations.eventId, eventId), eq(eventParticipations.accountId, accountId)));
+    
+    if (existing) {
+      throw new ApiError(400, "This profile has already participated in this event");
+    }
+
+    // 3. Insert participation
+    const [participation] = await db.insert(eventParticipations).values({
+      eventId,
+      userId,
+      accountId,
+      participationData: data.participationData
+    }).returning();
+
+    return {
+      ...participation,
+      joinedAt: participation!.joinedAt.toISOString(),
+    };
+  }
+
+  async getMyParticipations(accountId: string, query: EventSearchQueryDto) {
+    const page = Number(query.page || 1);
+    const limit = Number(query.limit || 10);
+    const offset = (page - 1) * limit;
+
+    const conditions = [eq(eventParticipations.accountId, accountId)];
+    
+    if (query.search) {
+      conditions.push(ilike(events.title, `%${query.search}%`));
+    }
+
+    const [totalRes] = await db
+      .select({ count: count() })
+      .from(eventParticipations)
+      .innerJoin(events, eq(eventParticipations.eventId, events.id))
+      .where(and(...conditions));
+    
+    const total = totalRes?.count ?? 0;
+
+    const dataRows = await db
+      .select({
+        participationId: eventParticipations.id,
+        eventId: events.id,
+        eventTitle: events.title,
+        activityTypeIdentifier: activityTypes.typeIdentifier,
+        joinedAt: eventParticipations.joinedAt,
+      })
+      .from(eventParticipations)
+      .innerJoin(events, eq(eventParticipations.eventId, events.id))
+      .innerJoin(activityVersions, eq(events.activityVersionId, activityVersions.id))
+      .innerJoin(activityTypes, eq(activityVersions.activityTypeId, activityTypes.id))
+      .where(and(...conditions))
+      .orderBy(desc(eventParticipations.joinedAt))
+      .limit(limit)
+      .offset(offset);
+
+    return {
+      data: dataRows.map(row => ({
+        ...row,
+        joinedAt: row.joinedAt.toISOString(),
+      })),
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(Number(total) / limit)
+      }
+    };
+  }
+
+  async getEventParticipants(eventId: string, query: EventSearchQueryDto) {
+    const page = Number(query.page || 1);
+    const limit = Number(query.limit || 10);
+    const offset = (page - 1) * limit;
+    
+    const conditions = [eq(eventParticipations.eventId, eventId)];
+    
+    if (query.search) {
+      conditions.push(
+        or(
+          ilike(users.name, `%${query.search}%`),
+          ilike(users.phone, `%${query.search}%`)
+        )!
+      );
+    }
+
+    const [totalRes] = await db
+      .select({ count: count() })
+      .from(eventParticipations)
+      .innerJoin(users, eq(eventParticipations.userId, users.id))
+      .where(and(...conditions));
+    
+    const total = totalRes?.count ?? 0;
+
+    const dataRows = await db
+      .select({
+        participationId: eventParticipations.id,
+        userId: users.id,
+        userName: users.name,
+        userPhone: users.phone,
+        participationData: eventParticipations.participationData,
+        joinedAt: eventParticipations.joinedAt,
+      })
+      .from(eventParticipations)
+      .innerJoin(users, eq(eventParticipations.userId, users.id))
+      .where(and(...conditions))
+      .orderBy(desc(eventParticipations.joinedAt))
+      .limit(limit)
+      .offset(offset);
+
+    return {
+      data: dataRows.map(row => ({
+        ...row,
+        joinedAt: row.joinedAt.toISOString(),
+      })),
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(Number(total) / limit)
+      }
+    };
+  }
+
+  async getMySubmissions(accountId: string, participationId: string) {
+    // Ensure participation belongs to account
+    const [participation] = await db.select().from(eventParticipations)
+      .where(and(eq(eventParticipations.id, participationId), eq(eventParticipations.accountId, accountId)));
+    
+    if (!participation) throw new ApiError(404, "Participation not found");
+
+    const submissionThreads = await db.select().from(eventSubmissions)
+      .where(eq(eventSubmissions.participationId, participationId));
+
+    return submissionThreads;
+  }
+
+  async createSubmissionThread(accountId: string, participationId: string, data: CreateSubmissionThreadDto) {
+    // Ensure participation belongs to account
+    const [participation] = await db.select().from(eventParticipations)
+      .where(and(eq(eventParticipations.id, participationId), eq(eventParticipations.accountId, accountId)));
+    
+    if (!participation) throw new ApiError(404, "Participation not found");
+
+    // Check if name is unique for this participation
+    const [existing] = await db.select().from(eventSubmissions)
+      .where(and(eq(eventSubmissions.participationId, participationId), eq(eventSubmissions.name, data.name)));
+
+    if (existing) throw new ApiError(400, "A submission thread with this name already exists");
+
+    const [newThread] = await db.insert(eventSubmissions)
+      .values({
+        participationId,
+        name: data.name,
+        history: [],
+        status: 'APPROVED'
+      })
+      .returning();
+
+    return newThread;
+  }
+
+  async submitActivityRound(accountId: string, participationId: string, threadId: string, data: CreateSubmissionRoundDto) {
+    // 1. Fetch participation and activity details
+    const [participationInfo] = await db
+      .select({
+        participationData: eventParticipations.participationData,
+        typeIdentifier: activityTypes.typeIdentifier,
+        version: activityVersions.version
+      })
+      .from(eventParticipations)
+      .innerJoin(events, eq(eventParticipations.eventId, events.id))
+      .innerJoin(activityVersions, eq(events.activityVersionId, activityVersions.id))
+      .innerJoin(activityTypes, eq(activityVersions.activityTypeId, activityTypes.id))
+      .where(and(eq(eventParticipations.id, participationId), eq(eventParticipations.accountId, accountId)));
+
+    if (!participationInfo) throw new ApiError(404, "Participation not found");
+
+    // 2. Fetch event_submissions row
+    let [submissionThread] = await db.select().from(eventSubmissions)
+      .where(eq(eventSubmissions.id, threadId));
+
+    if (!submissionThread) throw new ApiError(404, "Submission thread not found");
+    if (submissionThread.participationId !== participationId) throw new ApiError(400, "Thread doesn't belong to this participation");
+
+    const existingHistory = Array.isArray(submissionThread?.history) ? submissionThread.history : [];
+
+    // 3. Call verifySubmission
+    const verification = await verifySubmission(
+      participationInfo.typeIdentifier,
+      participationInfo.version,
+      participationInfo.participationData as Record<string, any>,
+      existingHistory,
+      data.data
+    );
+
+    if (!verification.isValid) {
+      throw new ApiError(400, verification.message || "Invalid submission");
+    }
+
+    const newRound = {
+      id: crypto.randomUUID(),
+      submittedAt: new Date().toISOString(),
+      data: verification.sanitizedData || data.data,
+      status: verification.assignedStatus,
+    };
+
+    const newHistory = [...existingHistory, newRound];
+
+    // 4. Update event_submissions
+    [submissionThread] = await db.update(eventSubmissions)
+      .set({
+        status: verification.assignedStatus,
+        history: newHistory,
+        updatedAt: new Date()
+      })
+      .where(eq(eventSubmissions.id, submissionThread.id))
+      .returning();
+
+    return submissionThread;
+  }
+
+  async updateActivityRound(accountId: string, participationId: string, threadId: string, submissionId: string, data: UpdateSubmissionRoundDto) {
+    // 1. Fetch participation info
+    const [participationInfo] = await db
+      .select({
+        participationData: eventParticipations.participationData,
+        typeIdentifier: activityTypes.typeIdentifier,
+        version: activityVersions.version
+      })
+      .from(eventParticipations)
+      .innerJoin(events, eq(eventParticipations.eventId, events.id))
+      .innerJoin(activityVersions, eq(events.activityVersionId, activityVersions.id))
+      .innerJoin(activityTypes, eq(activityVersions.activityTypeId, activityTypes.id))
+      .where(and(eq(eventParticipations.id, participationId), eq(eventParticipations.accountId, accountId)));
+
+    if (!participationInfo) throw new ApiError(404, "Participation not found");
+
+    // 2. Fetch event_submissions
+    const [submissionThread] = await db.select().from(eventSubmissions)
+      .where(eq(eventSubmissions.id, threadId));
+
+    if (!submissionThread) throw new ApiError(404, "Submission thread not found");
+    if (submissionThread.participationId !== participationId) throw new ApiError(400, "Thread doesn't belong to this participation");
+
+    const history = Array.isArray(submissionThread.history) ? submissionThread.history : [];
+    const roundIndex = history.findIndex((r: any) => r.id === submissionId);
+
+    if (roundIndex === -1) throw new ApiError(404, "Submission round not found");
+
+    // We cannot update approved/rejected submissions typically, but let's assume PENDING ones can be updated
+    if (history[roundIndex].status !== 'PENDING') {
+      throw new ApiError(400, "Can only update pending submissions");
+    }
+
+    // 3. Re-verify
+    const existingHistoryExcludingThis = history.filter((_: any, idx: number) => idx !== roundIndex);
+    const verification = await verifySubmission(
+      participationInfo.typeIdentifier,
+      participationInfo.version,
+      participationInfo.participationData as Record<string, any>,
+      existingHistoryExcludingThis,
+      data.data
+    );
+
+    if (!verification.isValid) {
+      throw new ApiError(400, verification.message || "Invalid submission update");
+    }
+
+    // 4. Update history array
+    history[roundIndex] = {
+      ...history[roundIndex],
+      data: verification.sanitizedData || data.data,
+      status: verification.assignedStatus,
+    };
+
+    const overallStatus = history.length > 0 ? history[history.length - 1].status : 'APPROVED';
+
+    const [updatedThread] = await db.update(eventSubmissions)
+      .set({
+        status: overallStatus,
+        history,
+        updatedAt: new Date()
+      })
+      .where(eq(eventSubmissions.id, submissionThread.id))
+      .returning();
+
+    return updatedThread;
+  }
+
+  // -------------------------------------------------------------
+  // ADMIN METHODS
+  // -------------------------------------------------------------
+  
+  async getAdminSubmissions(participationId: string) {
+    const submissionThreads = await db.select().from(eventSubmissions)
+      .where(eq(eventSubmissions.participationId, participationId));
+
+    const [participation] = await db.select().from(eventParticipations)
+      .where(eq(eventParticipations.id, participationId));
+      
+    let event = null;
+    let activityVersion = null;
+    let user = null;
+    if (participation) {
+       const [u] = await db.select().from(users).where(eq(users.id, participation.userId));
+       user = u ? { name: u.name, phone: u.phone, email: u.email } : null;
+
+       const [ev] = await db.select().from(events).where(eq(events.id, participation.eventId));
+       if (ev) {
+           event = ev;
+           const [av] = await db.select()
+             .from(activityVersions)
+             .innerJoin(activityTypes, eq(activityVersions.activityTypeId, activityTypes.id))
+             .where(eq(activityVersions.id, ev.activityVersionId));
+             
+           if (av) {
+             activityVersion = av.activity_versions;
+             (activityVersion as any).typeIdentifier = av.activity_types.typeIdentifier;
+           }
+       }
+    }
+
+    return {
+       threads: submissionThreads,
+       event,
+       activityVersion,
+       user
+    };
+  }
+
+  async getAllEventSubmissions(eventId: string, query: EventSearchQueryDto) {
+    const page = Number(query.page || 1);
+    const limit = Number(query.limit || 10);
+    const offset = (page - 1) * limit;
+
+    const conditions = [eq(eventParticipations.eventId, eventId)];
+
+    if (query.search) {
+      conditions.push(
+        or(
+          ilike(eventSubmissions.name, `%${query.search}%`),
+          ilike(users.name, `%${query.search}%`),
+          ilike(users.phone, `%${query.search}%`)
+        )!
+      );
+    }
+
+    const [totalRes] = await db
+      .select({ count: count() })
+      .from(eventSubmissions)
+      .innerJoin(eventParticipations, eq(eventSubmissions.participationId, eventParticipations.id))
+      .innerJoin(users, eq(eventParticipations.userId, users.id))
+      .where(and(...conditions));
+
+    const total = totalRes?.count ?? 0;
+
+    const dataRows = await db
+      .select({
+        thread: eventSubmissions,
+        user: {
+          id: users.id,
+          name: users.name,
+          phone: users.phone,
+          email: users.email
+        },
+        participationId: eventParticipations.id
+      })
+      .from(eventSubmissions)
+      .innerJoin(eventParticipations, eq(eventSubmissions.participationId, eventParticipations.id))
+      .innerJoin(users, eq(eventParticipations.userId, users.id))
+      .where(and(...conditions))
+      .orderBy(desc(eventSubmissions.updatedAt))
+      .limit(limit)
+      .offset(offset);
+
+    return {
+      data: dataRows.map(row => ({
+        ...row.thread,
+        participationId: row.participationId,
+        user: row.user
+      })),
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(Number(total) / limit)
+      }
+    };
+  }
+
+  async reviewActivityRound(participationId: string, threadId: string, submissionId: string, data: ReviewSubmissionDto, adminId?: string) {
+    const [submissionThread] = await db.select().from(eventSubmissions)
+      .where(eq(eventSubmissions.id, threadId));
+
+    if (!submissionThread) throw new ApiError(404, "Submission thread not found");
+    if (submissionThread.participationId !== participationId) throw new ApiError(400, "Thread doesn't belong to this participation");
+
+    const history = Array.isArray(submissionThread.history) ? submissionThread.history : [];
+    const roundIndex = history.findIndex((r: any) => r.id === submissionId);
+
+    if (roundIndex === -1) throw new ApiError(404, "Submission round not found");
+
+    if (history[roundIndex].status !== 'PENDING') {
+      throw new ApiError(400, "Can only review PENDING submissions");
+    }
+
+    // Update history
+    history[roundIndex] = {
+      ...history[roundIndex],
+      status: data.status,
+      verifierResponse: data.verifierResponse
+    };
+
+    const overallStatus = history.length > 0 ? history[history.length - 1].status : 'APPROVED';
+
+    // Start DB Transaction for atomicity
+    return await db.transaction(async (tx) => {
+      const [updatedThread] = await tx.update(eventSubmissions)
+        .set({
+          status: overallStatus,
+          history,
+          updatedAt: new Date()
+        })
+        .where(eq(eventSubmissions.id, submissionThread.id))
+        .returning();
+
+      const rewardAmount = data.verifierResponse?.coinReward || data.verifierResponse?.coinsCredited;
+      if (data.status === 'APPROVED' && rewardAmount) {
+        // Fetch participant details
+        const [participant] = await tx.select().from(eventParticipations)
+          .where(eq(eventParticipations.id, participationId));
+
+        if (!participant) throw new ApiError(404, "Participant not found");
+
+        const { transactions } = await import('../../wallet/schema/wallet.schema.js');
+        
+        try {
+          await tx.insert(transactions).values({
+            accountId: participant.accountId,
+            userId: participant.userId,
+            createdByAdminId: adminId || null,
+            amount: rewardAmount,
+            type: 'CREDIT',
+            status: 'PENDING',
+            referenceId: submissionId,
+            referenceType: 'ACTIVITY_REWARD',
+            metadata: data.verifierResponse
+          });
+          
+          // Real Blockchain Transaction
+          const { wallets } = await import('../../wallet/schema/wallet.schema.js');
+          const [wallet] = await tx.select().from(wallets).where(eq(wallets.userId, participant.userId));
+          
+          if (!wallet) {
+            console.warn(`[EventService] No wallet found for user ${participant.userId}, reward remains PENDING.`);
+          } else {
+            const { blockchainService } = await import('../../wallet/services/blockchain.service.js');
+            console.log(`[EventService] Triggering mint for ${wallet.address} - Amount: ${rewardAmount}`);
+            
+            // Mint the coins on the blockchain
+            const txHash = await blockchainService.mintEcoCoin(wallet.address, rewardAmount);
+            
+            // Mark as completed and save the transaction hash
+            await tx.update(transactions)
+               .set({ status: 'COMPLETED', privyTxHash: txHash })
+               .where(and(eq(transactions.referenceId, submissionId), eq(transactions.referenceType, 'ACTIVITY_REWARD')));
+          }
+             
+        } catch (error: any) {
+          // If duplicate unique key error on referenceId + referenceType, ignore or throw proper error
+          if (error.code === '23505') {
+            throw new ApiError(400, "Reward already credited for this round (Idempotency error)");
+          }
+          throw error;
+        }
+      }
+
+      return updatedThread;
+    });
+  }
+}
+
+export const eventService = new EventService();

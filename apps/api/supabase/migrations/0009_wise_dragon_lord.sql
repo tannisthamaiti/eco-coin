@@ -1,0 +1,3 @@
+ALTER TABLE "event_participations" ADD COLUMN "account_id" varchar(15) NOT NULL;--> statement-breakpoint
+ALTER TABLE "event_participations" ADD CONSTRAINT "event_participations_account_id_user_profiles_account_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."user_profiles"("account_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "event_participations_event_account_idx" ON "event_participations" USING btree ("event_id","account_id");

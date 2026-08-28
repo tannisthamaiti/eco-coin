@@ -1,0 +1,190 @@
+import { useMutation, useQuery, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { createEvent, getActiveEvents, getEventById, updateEvent, deleteEvent, getPublicActiveEvents, getPublicEventById, participateInEvent, getMyParticipations, getEventParticipants, getMySubmissions, createSubmissionThread, submitActivityRound, updateActivityRound, getAdminSubmissions, reviewActivityRound, getAllEventSubmissions } from '../api/event.api';
+import { CreateEventDto, UpdateEventDto, EventSearchQueryDto, CreateEventParticipationDto, CreateSubmissionThreadDto, CreateSubmissionRoundDto, UpdateSubmissionRoundDto, ReviewSubmissionDto } from '@repo/shared';
+import { useProfileStore } from '../store/profileStore';
+
+export const eventKeys = {
+  all: ['events'] as const,
+  active: (query?: EventSearchQueryDto) => [...eventKeys.all, 'active', query] as const,
+  publicActive: (query?: EventSearchQueryDto) => [...eventKeys.all, 'publicActive', query] as const,
+  detail: (id: string) => [...eventKeys.all, 'detail', id] as const,
+  publicDetail: (id: string) => [...eventKeys.all, 'publicDetail', id] as const,
+  myParticipations: (query?: EventSearchQueryDto) => [...eventKeys.all, 'myParticipations', query] as const,
+  eventParticipants: (id: string, query?: EventSearchQueryDto) => [...eventKeys.all, 'participants', id, query] as const,
+  mySubmissions: (participationId: string, accountId: string) => [...eventKeys.all, 'mySubmissions', participationId, accountId] as const,
+  adminSubmissions: (participationId: string) => [...eventKeys.all, 'adminSubmissions', participationId] as const,
+  allEventSubmissions: (eventId: string, query?: EventSearchQueryDto) => [...eventKeys.all, 'allEventSubmissions', eventId, query] as const,
+};
+
+export function useActiveEvents(query?: EventSearchQueryDto) {
+  return useQuery({
+    queryKey: eventKeys.active(query),
+    queryFn: () => getActiveEvents(query),
+  });
+}
+
+export function usePublicActiveEvents(query?: EventSearchQueryDto) {
+  return useQuery({
+    queryKey: eventKeys.publicActive(query),
+    queryFn: () => getPublicActiveEvents(query),
+  });
+}
+
+export function useEventDetail(eventId: string) {
+  return useQuery({
+    queryKey: eventKeys.detail(eventId),
+    queryFn: () => getEventById(eventId),
+    enabled: !!eventId,
+  });
+}
+
+export function usePublicEventDetail(eventId: string) {
+  return useQuery({
+    queryKey: eventKeys.publicDetail(eventId),
+    queryFn: () => getPublicEventById(eventId),
+    enabled: !!eventId,
+  });
+}
+
+export function useCreateEvent() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateEventDto) => createEvent(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: eventKeys.all });
+    },
+  });
+}
+
+export function useUpdateEvent(eventId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: UpdateEventDto) => updateEvent(eventId, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: eventKeys.detail(eventId) });
+      queryClient.invalidateQueries({ queryKey: eventKeys.all });
+    },
+  });
+}
+
+export function useDeleteEvent() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (eventId: string) => deleteEvent(eventId),
+    onSuccess: (_, deletedId) => {
+      queryClient.invalidateQueries({ queryKey: eventKeys.detail(deletedId) });
+      queryClient.invalidateQueries({ queryKey: eventKeys.all });
+    },
+  });
+}
+
+export function useParticipateInEvent(eventId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateEventParticipationDto) => participateInEvent(eventId, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: eventKeys.publicDetail(eventId) });
+      queryClient.invalidateQueries({ queryKey: eventKeys.myParticipations() });
+    },
+  });
+}
+
+export function useMyParticipations(query?: EventSearchQueryDto) {
+  const { activeProfileId } = useProfileStore();
+  const enhancedQuery = { ...query, accountId: activeProfileId! };
+
+  return useQuery({
+    queryKey: eventKeys.myParticipations(enhancedQuery),
+    queryFn: () => getMyParticipations(enhancedQuery),
+    enabled: !!activeProfileId,
+  });
+}
+
+export function useEventParticipants(eventId: string, query?: EventSearchQueryDto) {
+  return useQuery({
+    queryKey: eventKeys.eventParticipants(eventId, query),
+    queryFn: () => getEventParticipants(eventId, query),
+    enabled: !!eventId,
+  });
+}
+
+export function useMySubmissions(participationId: string) {
+  const { activeProfileId } = useProfileStore();
+
+  return useQuery({
+    queryKey: eventKeys.mySubmissions(participationId, activeProfileId || ''),
+    queryFn: () => getMySubmissions(participationId, activeProfileId!),
+    enabled: !!activeProfileId && !!participationId,
+  });
+}
+
+export function useCreateSubmissionThread(participationId: string) {
+  const queryClient = useQueryClient();
+  const { activeProfileId } = useProfileStore();
+
+  return useMutation({
+    mutationFn: (name: string) => createSubmissionThread(participationId, { accountId: activeProfileId!, name }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: eventKeys.mySubmissions(participationId, activeProfileId || '') });
+    },
+  });
+}
+
+export function useSubmitActivityRound(participationId: string, threadId: string) {
+  const queryClient = useQueryClient();
+  const { activeProfileId } = useProfileStore();
+
+  return useMutation({
+    mutationFn: (data: Record<string, any>) => submitActivityRound(participationId, threadId, { accountId: activeProfileId!, data }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: eventKeys.mySubmissions(participationId, activeProfileId || '') });
+    },
+  });
+}
+
+export function useUpdateActivityRound(participationId: string, threadId: string) {
+  const queryClient = useQueryClient();
+  const { activeProfileId } = useProfileStore();
+
+  return useMutation({
+    mutationFn: ({ submissionId, data }: { submissionId: string, data: Record<string, any> }) => updateActivityRound(participationId, threadId, submissionId, { accountId: activeProfileId!, data }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: eventKeys.mySubmissions(participationId, activeProfileId || '') });
+    },
+  });
+}
+
+export function useAdminSubmissions(participationId: string) {
+  return useQuery({
+    queryKey: eventKeys.adminSubmissions(participationId),
+    queryFn: () => getAdminSubmissions(participationId),
+    enabled: !!participationId,
+  });
+}
+
+export function useReviewActivityRound(participationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ threadId, submissionId, data }: { threadId: string, submissionId: string, data: ReviewSubmissionDto }) => reviewActivityRound(participationId, threadId, submissionId, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: eventKeys.adminSubmissions(participationId) });
+      queryClient.invalidateQueries({ queryKey: [...eventKeys.all, 'allEventSubmissions'] }); // roughly invalidating all
+    },
+  });
+}
+
+export function useInfiniteAllEventSubmissions(eventId: string, search?: string) {
+  return useInfiniteQuery({
+    queryKey: eventKeys.allEventSubmissions(eventId, { search }),
+    queryFn: ({ pageParam = 1 }) => getAllEventSubmissions(eventId, { page: pageParam, limit: 10, search }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => {
+      if (!lastPage.meta) return undefined;
+      const { page, totalPages } = lastPage.meta;
+      if (page < totalPages) return page + 1;
+      return undefined;
+    },
+    enabled: !!eventId,
+  });
+}

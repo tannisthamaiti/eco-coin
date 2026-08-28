@@ -1,0 +1,100 @@
+export const TreePlantationActivityType = {
+  typeIdentifier: 'TREE_PLANTATION',
+  name: 'Tree Plantation',
+  description: 'Initiative to plant and nurture trees to combat climate change.',
+};
+
+export const TreePlantationVersion0_1 = {
+  typeIdentifier: TreePlantationActivityType.typeIdentifier,
+  version: "0.1",
+  name: 'Tree Plantation v0.1',
+  description: 'Tree plantation event supporting 5 specific tree types with age and district eligibility.',
+  
+  // What the Admin fills out when creating this specific event.
+  creationSchema: {
+    type: "object",
+    required: ["rewards", "eligibility"],
+    properties: {
+      rewards: {
+        type: "object",
+        title: "Token Rewards per Tree Type",
+        required: ["neem", "banyan", "peepal", "mango", "oak"],
+        properties: {
+          neem: { type: "number", title: "Reward for Neem Tree (BWFT)", default: 10, minimum: 0 },
+          banyan: { type: "number", title: "Reward for Banyan Tree (BWFT)", default: 15, minimum: 0 },
+          peepal: { type: "number", title: "Reward for Peepal Tree (BWFT)", default: 15, minimum: 0 },
+          mango: { type: "number", title: "Reward for Mango Tree (BWFT)", default: 12, minimum: 0 },
+          oak: { type: "number", title: "Reward for Oak Tree (BWFT)", default: 20, minimum: 0 }
+        }
+      },
+      eligibility: {
+        type: "object",
+        title: "Eligibility Rules",
+        required: ["allowedDistricts", "minAge", "maxAge"],
+        properties: {
+          allowedDistricts: {
+            type: "array",
+            title: "Allowed Districts",
+            description: "List of districts where users are eligible to participate.",
+            items: { type: "string" },
+            minItems: 1
+          },
+          minAge: { type: "number", title: "Minimum Age", default: 18, minimum: 1 },
+          maxAge: { type: "number", title: "Maximum Age", default: 100, minimum: 1 }
+        }
+      }
+    }
+  },
+
+  // What the User fills out to participate in the event.
+  participationSchema: {
+    type: "object",
+    required: ["district", "age", "pledge"],
+    properties: {
+      district: {
+        type: "string",
+        title: "Your District",
+        description: "Which district are you participating from?"
+      },
+      age: {
+        type: "number",
+        title: "Your Age",
+        minimum: 1
+      },
+      pledge: {
+        type: "boolean",
+        title: "I pledge to plant and nurture the trees",
+        default: false
+      }
+    }
+  },
+
+  // What the User fills out for each verification round/submission.
+  submissionSchema: {
+    type: "object",
+    required: ["photoUrl", "latitude", "longitude"],
+    properties: {
+      photoUrl: {
+        type: "string",
+        title: "Tree Photo",
+        description: "Upload a clear photo of the planted tree.",
+        meta: { requiresCamera: true }
+      },
+      latitude: {
+        type: "number",
+        title: "Latitude",
+        meta: { requiresLocation: true }
+      },
+      longitude: {
+        type: "number",
+        title: "Longitude",
+        meta: { requiresLocation: true }
+      },
+      notes: {
+        type: "string",
+        title: "Additional Notes",
+        description: "Any extra information about the tree's health."
+      }
+    }
+  }
+};

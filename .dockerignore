@@ -1,0 +1,7 @@
+node_modules
+apps/mobile
+.turbo
+dist
+.expo
+*.log
+.DS_Store

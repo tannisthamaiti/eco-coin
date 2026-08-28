@@ -1,0 +1,35 @@
+{
+  "cli": {
+    "version": ">= 12.5.0"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "http://43.205.58.241:3001/api/v1",
+        "EXPO_PUBLIC_PRIVY_APP_ID": "cmt6x85zp02140cl84eojfkf5",
+        "EXPO_PUBLIC_PRIVY_CLIENT_ID": "client-WY6cuoBsfG92A22717GiDimpAUYJXXzEj29AtgREbuEfe"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "http://10.0.0.113:3006/api/v1",
+        "EXPO_PUBLIC_PRIVY_APP_ID": "cmt6x85zp02140cl84eojfkf5",
+        "EXPO_PUBLIC_PRIVY_CLIENT_ID": "client-WY6cuoBsfG92A22717GiDimpAUYJXXzEj29AtgREbuEfe",
+        "EX_ANDROID_ABI_FILTERS": "arm64-v8a"
+      }
+    },
+    "production": {}
+  },
+  "submit": {
+    "production": {}
+  }
+}
