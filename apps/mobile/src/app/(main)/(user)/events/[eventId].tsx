@@ -7,7 +7,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Text } from '../../../../components/Text';
 import { Button } from '../../../../components/Button';
 import { colors, theme } from '../../../../styles/theme';
-import { usePublicEventDetail, useParticipateInEvent } from '../../../../hooks/useEvents';
+import { usePublicEventDetail, useParticipateInEvent, useMyParticipations } from '../../../../hooks/useEvents';
 import { ProfileGate } from '../../../../components/ProfileGate';
 import { SchemaForm } from '../../../../components/SchemaForm';
 import { useProfileStore } from '../../../../store/profileStore';
@@ -25,6 +25,14 @@ export default function UserEventDetailScreen() {
   
   const participateMutation = useParticipateInEvent(eventId);
   const { activeProfileId } = useProfileStore();
+
+  // The screen used to render the form unconditionally, so after a successful
+  // application nothing changed on screen and the obvious thing to do was tap
+  // again -- which returns "already participated" and reads like a failure.
+  const { data: myParticipations, isLoading: participationsLoading } = useMyParticipations();
+  const existingParticipation = myParticipations?.data?.find(
+    (p: any) => p.eventId === eventId,
+  );
   
   // Dummy state for form participation
   const [participationData, setParticipationData] = useState<Record<string, any>>({});
@@ -132,8 +140,38 @@ export default function UserEventDetailScreen() {
             </View>
           </View>
 
-          {/* PARTICIPATION FORM */}
-          {Object.keys(participationSchema.properties || {}).length > 0 && (
+          {/* ALREADY PARTICIPATING */}
+          {existingParticipation && (
+            <View style={styles.card}>
+              <View style={styles.cardHeader}>
+                <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+                <Text variant="subheading" color="text" style={{ marginLeft: theme.spacing.sm }}>
+                  You have applied
+                </Text>
+              </View>
+              <Text variant="paragraph" color="textSecondary" style={{ marginTop: theme.spacing.sm }}>
+                Applied on{' '}
+                {new Date(existingParticipation.joinedAt).toLocaleDateString(undefined, {
+                  day: 'numeric', month: 'short', year: 'numeric',
+                })}
+                .
+              </Text>
+              <Button
+                title="View my submissions"
+                onPress={() =>
+                  router.push(
+                    `/(main)/(user)/participations/${existingParticipation.participationId}`,
+                  )
+                }
+                style={{ marginTop: theme.spacing.lg }}
+              />
+            </View>
+          )}
+
+          {/* PARTICIPATION FORM -- hidden once applied, and while we are still
+              finding out, so the button cannot be tapped into a duplicate. */}
+          {!existingParticipation && !participationsLoading &&
+            Object.keys(participationSchema.properties || {}).length > 0 && (
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <Ionicons name="document-text-outline" size={20} color={colors.primary} />

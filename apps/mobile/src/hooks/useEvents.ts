@@ -9,6 +9,11 @@ export const eventKeys = {
   publicActive: (query?: EventSearchQueryDto) => [...eventKeys.all, 'publicActive', query] as const,
   detail: (id: string) => [...eventKeys.all, 'detail', id] as const,
   publicDetail: (id: string) => [...eventKeys.all, 'publicDetail', id] as const,
+  // Prefix key, for invalidating every myParticipations query whatever its
+  // filters. Invalidating with myParticipations() instead passes `undefined`
+  // as the third element, which does not prefix-match a key holding a real
+  // query object -- so the refetch silently never happened.
+  myParticipationsRoot: () => [...eventKeys.all, 'myParticipations'] as const,
   myParticipations: (query?: EventSearchQueryDto) => [...eventKeys.all, 'myParticipations', query] as const,
   eventParticipants: (id: string, query?: EventSearchQueryDto) => [...eventKeys.all, 'participants', id, query] as const,
   mySubmissions: (participationId: string, accountId: string) => [...eventKeys.all, 'mySubmissions', participationId, accountId] as const,
@@ -84,7 +89,7 @@ export function useParticipateInEvent(eventId: string) {
     mutationFn: (data: CreateEventParticipationDto) => participateInEvent(eventId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: eventKeys.publicDetail(eventId) });
-      queryClient.invalidateQueries({ queryKey: eventKeys.myParticipations() });
+      queryClient.invalidateQueries({ queryKey: eventKeys.myParticipationsRoot() });
     },
   });
 }
