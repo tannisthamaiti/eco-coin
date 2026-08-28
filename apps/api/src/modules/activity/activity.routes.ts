@@ -21,6 +21,7 @@ router.patch("/participations/my/:participationId/submissions/:threadId/rounds/:
 router.get("/", requireAdmin, activityController.getActiveActivities.bind(activityController));
 
 // Events (Admin)
+router.get("/submissions/rounds/:roundId/duplicates", requireAdmin, eventController.getRoundDuplicates.bind(eventController));
 router.post("/events", requireAdmin, eventController.createEvent.bind(eventController));
 router.get("/events", requireAdmin, eventController.getActiveEvents.bind(eventController));
 router.get("/events/:eventId", requireAdmin, eventController.getEventById.bind(eventController));

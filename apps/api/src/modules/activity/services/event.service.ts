@@ -2,10 +2,12 @@ import { db } from "../../../db/index.js";
 import { events, activityVersions, activityTypes, eventParticipations, eventSubmissions } from "../schema/activity.schema.js";
 import { users } from "../../user/schema/user.schema.js";
 import { userProfiles } from "../../user/schema/profile.schema.js";
-import { eq, and, gt, or, isNull, ilike, desc, count, gte, lte } from "drizzle-orm";
+import { eq, and, gt, or, isNull, ilike, desc, count, gte, lte, sql } from "drizzle-orm";
 import { ApiError } from "../../../utils/api-response.js";
 import { CreateEventDto, UpdateEventDto, EventSearchQueryDto, CreateEventParticipationDto, verifyParticipation, verifySubmission, CreateSubmissionThreadDto, CreateSubmissionRoundDto, UpdateSubmissionRoundDto, ReviewSubmissionDto } from "@repo/shared";
 import crypto from "crypto";
+import { getDuplicatePolicy } from "@repo/shared";
+import { recordSubmissionPhoto } from "./photo-hash.service.js";
 
 export class EventService {
   async createEvent(data: CreateEventDto) {
@@ -410,13 +412,36 @@ export class EventService {
     return newThread;
   }
 
+  /**
+   * Earlier photos that resemble this round's, by image or by location.
+   *
+   * Advisory. Neither signal is proof: two saplings genuinely planted three
+   * metres apart in one yard look exactly like a duplicate, and a household
+   * planting several trees is the normal case under a per-beneficiary cap.
+   * This belongs beside the photo on the reviewer's screen, never on an
+   * automatic rejection.
+   */
+  async findDuplicatesForRound(roundId: string, typeIdentifier: string, version: string) {
+    const policy = getDuplicatePolicy(typeIdentifier, version);
+    if (!policy) return { checked: false as const, matches: [] };
+
+    const rows = await db.execute(sql`
+      select * from public.find_duplicate_photos(
+        ${roundId}::uuid, ${policy.maxHashBits}::int, ${policy.maxMetres}::double precision)
+    `);
+
+    return { checked: true as const, policy, matches: rows as unknown as any[] };
+  }
+
   async submitActivityRound(accountId: string, participationId: string, threadId: string, data: CreateSubmissionRoundDto) {
     // 1. Fetch participation and activity details
     const [participationInfo] = await db
       .select({
         participationData: eventParticipations.participationData,
         typeIdentifier: activityTypes.typeIdentifier,
-        version: activityVersions.version
+        version: activityVersions.version,
+        eventId: eventParticipations.eventId,
+        userId: eventParticipations.userId
       })
       .from(eventParticipations)
       .innerJoin(events, eq(eventParticipations.eventId, events.id))
@@ -466,6 +491,34 @@ export class EventService {
       })
       .where(eq(eventSubmissions.id, submissionThread.id))
       .returning();
+
+    // Duplicate checking is declared on the ACTIVITY VERSION, so every event
+    // built on TREE_PLANTATION 0.1 -- the Ranchi drive included -- inherits it
+    // without the organiser opting in. An activity that declares no policy is
+    // simply not checked.
+    const policy = getDuplicatePolicy(participationInfo.typeIdentifier, participationInfo.version);
+    const photoUrl = (newRound.data as any)?.photoUrl;
+
+    if (policy && typeof photoUrl === 'string' && photoUrl) {
+      const lat = Number((newRound.data as any)?.latitude);
+      const lng = Number((newRound.data as any)?.longitude);
+
+      // Deliberately not awaited. The submission is already stored and the
+      // household is waiting; fetching and hashing the photo takes seconds and
+      // must not be charged to their request. recordSubmissionPhoto never
+      // throws, so there is no unhandled rejection to leak.
+      void recordSubmissionPhoto({
+        roundId: newRound.id,
+        submissionId: submissionThread!.id,
+        participationId,
+        eventId: participationInfo.eventId,
+        userId: participationInfo.userId,
+        accountId,
+        photoUrl,
+        latitude: Number.isFinite(lat) ? lat : null,
+        longitude: Number.isFinite(lng) ? lng : null,
+      });
+    }
 
     return submissionThread;
   }

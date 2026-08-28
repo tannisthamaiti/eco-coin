@@ -23,6 +23,7 @@ export * from './profile.dto.js';
 export * from './wallet.dto.js';
 export * from './activities/tree-plantation.js';
 export * from './activities/verifiers.js';
+export * from './activities/duplicate-check.js';
 export * from './activity.dto.js';
 export * from './vote.dto.js';
 export * from './india.js';
