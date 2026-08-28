@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, TouchableOpacity, TextInput, Switch, Modal, ScrollView, Image } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, TextInput, Switch, Modal, ScrollView, Image, Platform } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from './Text';
 import { colors, theme } from '../styles/theme';
@@ -14,6 +15,23 @@ export function SchemaForm({ schema, data, onChange }: SchemaFormProps) {
   if (!schema || !schema.properties) return null;
 
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
+  const [activeDatePicker, setActiveDatePicker] = useState<string | null>(null);
+
+  // Dates are stored as plain 'YYYY-MM-DD' strings, built from the LOCAL date
+  // parts. Using toISOString() here would convert to UTC first, which in IST
+  // (+05:30) turns a locally-picked midnight into the previous day.
+  const toYMD = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  // Parsed back the same way: new Date('2026-09-01') is parsed as UTC midnight
+  // and would render as 31 Aug in a negative-offset zone.
+  const fromYMD = (v: unknown): Date | null => {
+    if (typeof v !== 'string') return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return isNaN(d.getTime()) ? null : d;
+  };
 
   const properties = Object.entries(schema.properties || {});
   
@@ -216,6 +234,65 @@ export function SchemaForm({ schema, data, onChange }: SchemaFormProps) {
               onChange(key, val.split(',').map(s => s.trim()).filter(Boolean));
             }}
           />
+        </View>
+      );
+    }
+
+    // DATE
+    if (fieldSchema.format === 'date') {
+      const picked = fromYMD(value);
+      return (
+        <View key={key} style={styles.fieldContainer}>
+          <Text variant="subheading" color="text" style={styles.fieldLabel}>
+            {fieldSchema.title || key} {isRequired ? '*' : ''}
+          </Text>
+          {fieldSchema.description && (
+            <Text variant="small" color="textSecondary" style={styles.fieldDesc}>
+              {fieldSchema.description}
+            </Text>
+          )}
+          <TouchableOpacity
+            style={styles.dropdownButton}
+            onPress={() => setActiveDatePicker(key)}
+          >
+            <Ionicons name="calendar-outline" size={20} color={colors.textSecondary} style={{ marginRight: 8 }} />
+            <Text variant="paragraph" color={picked ? 'text' : 'textSecondary'} style={{ flex: 1 }}>
+              {picked
+                ? picked.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+                : `Select ${fieldSchema.title || key}`}
+            </Text>
+            {/* Clearing matters: both dates are optional, and without this there
+                is no way to undo a tap once a date has been chosen. */}
+            {picked && (
+              <TouchableOpacity onPress={() => onChange(key, undefined)} style={{ padding: 4 }}>
+                <Ionicons name="close-circle" size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+            )}
+          </TouchableOpacity>
+
+          {activeDatePicker === key && (
+            <DateTimePicker
+              value={picked || new Date()}
+              mode="date"
+              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+              onChange={(event, selectedDate) => {
+                // Android fires 'dismissed' on cancel and closes itself; iOS
+                // keeps the spinner mounted, so it is closed explicitly below.
+                if (event.type === 'dismissed') {
+                  setActiveDatePicker(null);
+                  return;
+                }
+                if (selectedDate) onChange(key, toYMD(selectedDate));
+                if (Platform.OS !== 'ios') setActiveDatePicker(null);
+              }}
+            />
+          )}
+
+          {Platform.OS === 'ios' && activeDatePicker === key && (
+            <TouchableOpacity onPress={() => setActiveDatePicker(null)} style={{ alignSelf: 'flex-end', padding: 8 }}>
+              <Text variant="paragraph" color="primary">Done</Text>
+            </TouchableOpacity>
+          )}
         </View>
       );
     }

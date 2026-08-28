@@ -52,8 +52,8 @@ export default function CreateEventScreen() {
     properties: {
       title: { type: 'string', title: 'Event Title', description: 'Name of the event (defaults to template name)' },
       description: { type: 'string', title: 'Event Description' },
-      startDate: { type: 'string', title: 'Start Date (YYYY-MM-DD)', description: 'Optional. E.g. 2026-09-01' },
-      endDate: { type: 'string', title: 'End Date (YYYY-MM-DD)', description: 'Optional. Leave empty for ongoing events.' }
+      startDate: { type: 'string', format: 'date', title: 'Start Date', description: 'Optional. Defaults to now.' },
+      endDate: { type: 'string', format: 'date', title: 'End Date', description: 'Optional. Leave empty for ongoing events.' }
     }
   };
 
