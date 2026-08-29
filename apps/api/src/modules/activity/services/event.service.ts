@@ -738,37 +738,47 @@ export class EventService {
 
         const { transactions } = await import('../../wallet/schema/wallet.schema.js');
 
-        // One Power Utility token per profile per activity.
-        //
-        // Asked explicitly rather than inferred from a constraint violation:
-        // relying on the 23505 was fragile because Drizzle wraps driver errors
-        // and the SQLSTATE moves around depending on where it is caught. The
-        // unique index on (reference_id, reference_type) stays as the backstop
-        // for two reviewers approving at the same instant, but the ordinary
-        // path is a plain question with a plain answer.
-        const [alreadyRewarded] = await tx.select({ id: transactions.id })
+        // How many Power Utility tokens this household may earn from this
+        // drive in total. The organiser sets it per event; 1 when unset, which
+        // is what every event created before this field existed gets.
+        const [ev] = await tx.select({ creationData: events.creationData })
+          .from(events).where(eq(events.id, participant.eventId));
+        const rawCap = (ev?.creationData as any)?.maxTokensPerProfile;
+        const cap = Number.isFinite(Number(rawCap)) && Number(rawCap) > 0 ? Number(rawCap) : 1;
+
+        // What this participation has already been granted. Summed rather than
+        // counted: the cap is a number of tokens, not a number of approvals.
+        const priorRows = await tx.select({ amount: transactions.amount })
           .from(transactions)
           .where(and(
-            eq(transactions.referenceId, participationId),
+            eq(transactions.accountId, participant.accountId),
             eq(transactions.referenceType, 'ACTIVITY_REWARD'),
+            sql`${transactions.metadata}->>'participationId' = ${participationId}`,
           ));
+        const alreadyGranted = priorRows.reduce((n, r) => n + (r.amount ?? 0), 0);
+        const remaining = cap - alreadyGranted;
 
-        if (alreadyRewarded) {
-          // Not an error. A reviewer approving a later round of an
-          // already-rewarded participation is doing something legitimate; it
+        if (remaining <= 0) {
+          // Not an error. A reviewer approving a further round of a household
+          // that has reached its ceiling is doing something legitimate; it
           // simply must not pay again. Failing here would block the review.
           console.log(
-            `[EventService] participation ${participationId} already rewarded; approving round ${submissionId} without minting again`,
+            `[EventService] ${participant.accountId} is at its ceiling for this drive ` +
+            `(${alreadyGranted}/${cap}); approving round ${submissionId} without granting`,
           );
           return updatedThread;
         }
+
+        // Clamped, so the last grant tops the household up to the ceiling
+        // rather than overshooting it.
+        const grantedAmount = Math.min(rewardAmount, remaining);
 
         try {
           await tx.insert(transactions).values({
             accountId: participant.accountId,
             userId: participant.userId,
             createdByAdminId: adminId || null,
-            amount: rewardAmount,
+            amount: grantedAmount,
             type: 'CREDIT',
             status: 'PENDING',
             // Keyed on the PARTICIPATION, not the round. transactions has a
@@ -777,9 +787,9 @@ export class EventService {
             // already unique per (event, account), so approving a second,
             // third or tenth round cannot mint again. Keying on the round --
             // as this did -- paid out once per approved round.
-            referenceId: participationId,
+            referenceId: submissionId,
             referenceType: 'ACTIVITY_REWARD',
-            metadata: { ...data.verifierResponse, roundId: submissionId }
+            metadata: { ...data.verifierResponse, participationId, grantedAmount }
           });
           
           // Real Blockchain Transaction
@@ -790,15 +800,15 @@ export class EventService {
             console.warn(`[EventService] No wallet found for user ${participant.userId}, reward remains PENDING.`);
           } else {
             const { blockchainService } = await import('../../wallet/services/blockchain.service.js');
-            console.log(`[EventService] Triggering mint for ${wallet.address} - Amount: ${rewardAmount}`);
+            console.log(`[EventService] Triggering mint for ${wallet.address} - Amount: ${grantedAmount} (cap ${cap}, already ${alreadyGranted})`);
             
             // Mint the coins on the blockchain
-            const txHash = await blockchainService.mintEcoCoin(wallet.address, rewardAmount);
+            const txHash = await blockchainService.mintEcoCoin(wallet.address, grantedAmount);
             
             // Mark as completed and save the transaction hash
             await tx.update(transactions)
                .set({ status: 'COMPLETED', privyTxHash: txHash })
-               .where(and(eq(transactions.referenceId, participationId), eq(transactions.referenceType, 'ACTIVITY_REWARD')));
+               .where(and(eq(transactions.referenceId, submissionId), eq(transactions.referenceType, 'ACTIVITY_REWARD')));
           }
              
         } catch (error: any) {

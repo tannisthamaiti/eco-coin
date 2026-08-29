@@ -15,6 +15,17 @@ export const TreePlantationVersion0_1 = {
     type: "object",
     required: ["rewards", "eligibility"],
     properties: {
+      // How much a single household may earn from this drive in total. Set by
+      // the organiser per event rather than fixed in code: a one-tree pilot and
+      // a plant-your-whole-plot campaign are the same activity with different
+      // ceilings. Enforced when the reward is granted, not merely displayed.
+      maxTokensPerProfile: {
+        type: "number",
+        title: "Maximum tokens per household",
+        description: "Total Power Utility tokens one household can earn from this drive.",
+        default: 1,
+        minimum: 1
+      },
       rewards: {
         type: "object",
         title: "Token Rewards per Tree Type",

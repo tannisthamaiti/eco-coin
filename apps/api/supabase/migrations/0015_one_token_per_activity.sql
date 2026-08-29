@@ -47,10 +47,17 @@ comment on index public.event_participations_event_account_idx is
   'requests.';
 
 -- ------------------------------------------------------------------ notes --
--- The reward key changes in application code (event.service.ts), not here:
--- transactions.reference_id now holds the participation id for
--- reference_type = 'ACTIVITY_REWARD', and the existing unique index does the
--- rest. Confirm after any approval:
+-- SUPERSEDED IN PART by the per-event ceiling that followed: the number of
+-- tokens is now the organiser's decision (events.creation_data ->>
+-- 'maxTokensPerProfile', defaulting to 1), so a participation may legitimately
+-- receive several grants up to that total. reference_id therefore holds the
+-- ROUND id again -- the unique index still stops one round paying twice -- and
+-- the ceiling is enforced by summing prior grants in event.service.ts.
+--
+-- The unique index this migration adds on event_participations is unaffected
+-- and still required: it is what makes 'per profile per activity' meaningful.
+--
+-- Confirm no round was ever paid twice:
 --
 --   select account_id, reference_type, count(*)
 --   from public.transactions
