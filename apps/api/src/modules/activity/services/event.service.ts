@@ -760,6 +760,8 @@ export class EventService {
     history[roundIndex] = {
       ...history[roundIndex],
       status: data.status,
+      reason: data.reason ?? null,
+      note: data.note ?? null,
       verifierResponse: data.verifierResponse
     };
 
@@ -775,6 +777,22 @@ export class EventService {
         })
         .where(eq(eventSubmissions.id, submissionThread.id))
         .returning();
+
+      // Mirrored onto submission_photos because history is a jsonb array: a
+      // reason buried in it cannot be grouped, counted, or joined against the
+      // hash and geo signals sitting on the same row. Best-effort -- a missing
+      // photo row must not fail the review, since the decision itself is
+      // already recorded above.
+      await tx.execute(sql`
+        update public.submission_photos
+           set review_status = ${data.status},
+               review_reason = ${data.reason ?? null},
+               reviewed_at   = now(),
+               reviewed_by   = ${adminId ?? null}::uuid
+         where round_id = ${submissionId}::uuid
+      `).catch((e: any) =>
+        console.warn('[EventService] could not record review on submission_photos:', e?.message),
+      );
 
       const rewardAmount = data.verifierResponse?.coinReward || data.verifierResponse?.coinsCredited;
       if (data.status === 'APPROVED' && rewardAmount) {

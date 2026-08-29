@@ -5,7 +5,7 @@ import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../../../../../components/Text';
 import { colors, theme } from '../../../../../styles/theme';
-import { TreePlantationVersion0_1 } from '@repo/shared';
+import { TreePlantationVersion0_1, REVIEW_REASONS, REVIEW_REASON_LABELS, type ReviewReason } from '@repo/shared';
 import { useAdminSubmissions, useReviewActivityRound } from '../../../../../hooks/useEvents';
 import { renderActivityRewardForm } from '../../../../../components/activities/FormRegistry';
 import { DuplicateNotice } from '../../../../../components/DuplicateNotice';
@@ -43,6 +43,11 @@ export default function AdminReviewThreadScreen() {
   const [activeSubmissionId, setActiveSubmissionId] = React.useState<string | null>(null);
   const [activePhotoUrl, setActivePhotoUrl] = React.useState<string | null>(null);
   const [imageViewerVisible, setImageViewerVisible] = React.useState(false);
+  // Rejecting now asks why. The reason is required by the DTO, so there is no
+  // path that refuses a household's claim without recording a cause.
+  const [rejectId, setRejectId] = React.useState<string | null>(null);
+  const [rejectReason, setRejectReason] = React.useState<ReviewReason | null>(null);
+  const [rejectNote, setRejectNote] = React.useState('');
   const [quantities, setQuantities] = React.useState<Record<string, number>>({});
 
   const handleReview = (submissionId: string, status: 'APPROVED' | 'REJECTED') => {
@@ -56,6 +61,14 @@ export default function AdminReviewThreadScreen() {
       setQuantities(initialQuantities);
       
       setRewardModalVisible(true);
+      return;
+    }
+
+    if (status === 'REJECTED') {
+      // Ask before refusing, not after.
+      setRejectId(submissionId);
+      setRejectReason(null);
+      setRejectNote('');
       return;
     }
 
@@ -79,6 +92,21 @@ export default function AdminReviewThreadScreen() {
         }
       ]
     );
+  };
+
+  const submitRejection = () => {
+    if (!rejectId || !rejectReason) return;
+    reviewRound({
+      threadId,
+      submissionId: rejectId,
+      data: {
+        status: 'REJECTED',
+        reason: rejectReason,
+        note: rejectNote.trim() || undefined,
+        verifierResponse: { note: rejectNote.trim() || REVIEW_REASON_LABELS[rejectReason] },
+      },
+    });
+    setRejectId(null);
   };
 
   const handleCreditCoins = () => {
@@ -306,6 +334,67 @@ export default function AdminReviewThreadScreen() {
         </SafeAreaView>
       </Modal>
       {/* Image Viewer Modal */}
+      {/* WHY a claim was refused.
+          A rejection without a recorded cause cannot be reviewed later -- not
+          by an auditor, not by the household appealing it, and not by anyone
+          asking which failures are common. The list is closed so the answers
+          can be counted; the note carries anything it does not cover. */}
+      <Modal visible={!!rejectId} animationType="slide" transparent onRequestClose={() => setRejectId(null)}>
+        <View style={styles.rejectBackdrop}>
+          <View style={styles.rejectSheet}>
+            <View style={styles.rejectHeader}>
+              <Text variant="subheading" color="text">Why are you rejecting this?</Text>
+              <TouchableOpacity onPress={() => setRejectId(null)}>
+                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ maxHeight: 300 }}>
+              {REVIEW_REASONS.map((r) => {
+                const on = rejectReason === r;
+                return (
+                  <TouchableOpacity
+                    key={r}
+                    style={[styles.reasonRow, on && styles.reasonRowOn]}
+                    onPress={() => setRejectReason(r)}
+                  >
+                    {/* A tick as well as colour, never colour alone. */}
+                    <Ionicons
+                      name={on ? 'radio-button-on' : 'radio-button-off'}
+                      size={20}
+                      color={on ? colors.primary : colors.textSecondary}
+                    />
+                    <Text variant="paragraph" color={on ? 'primary' : 'text'} style={{ marginLeft: 10 }}>
+                      {REVIEW_REASON_LABELS[r]}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <TextInput
+              style={styles.reasonNote}
+              placeholder={rejectReason === 'OTHER' ? 'Please say what was wrong' : 'Note for the household (optional)'}
+              placeholderTextColor={colors.textSecondary}
+              value={rejectNote}
+              onChangeText={setRejectNote}
+              multiline
+              maxLength={500}
+            />
+
+            <TouchableOpacity
+              style={[styles.rejectConfirm, !rejectReason && styles.rejectConfirmOff]}
+              onPress={submitRejection}
+              disabled={!rejectReason || isReviewing}
+            >
+              <Text variant="paragraph" style={{ color: '#fff', fontWeight: '700' }}>
+                {isReviewing ? 'Rejecting…' : 'Reject this photo'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={imageViewerVisible} animationType="fade" transparent={true} onRequestClose={() => setImageViewerVisible(false)}>
         <View style={styles.imageViewerContainer}>
           <TouchableOpacity style={styles.imageViewerCloseBtn} onPress={() => setImageViewerVisible(false)}>
@@ -327,6 +416,31 @@ export default function AdminReviewThreadScreen() {
 }
 
 const styles = StyleSheet.create({
+  rejectBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  rejectSheet: {
+    backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18,
+    padding: theme.spacing.lg, paddingBottom: theme.spacing.xl,
+  },
+  rejectHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    marginBottom: theme.spacing.md,
+  },
+  reasonRow: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingVertical: 12, paddingHorizontal: 10,
+    borderRadius: 10, borderWidth: 1, borderColor: colors.border, marginBottom: 6,
+  },
+  reasonRowOn: { borderColor: colors.primary, backgroundColor: '#EEF2FF' },
+  reasonNote: {
+    borderWidth: 1, borderColor: colors.border, borderRadius: 10,
+    padding: 12, minHeight: 64, textAlignVertical: 'top',
+    marginTop: theme.spacing.md, color: colors.text,
+  },
+  rejectConfirm: {
+    backgroundColor: '#DC2626', borderRadius: 12, paddingVertical: 14,
+    alignItems: 'center', marginTop: theme.spacing.md,
+  },
+  rejectConfirmOff: { opacity: 0.4 },
   container: { flex: 1, backgroundColor: '#F8FAFC' },
   safeArea: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.spacing.xl, paddingTop: theme.spacing.lg, paddingBottom: theme.spacing.md, backgroundColor: 'transparent' },

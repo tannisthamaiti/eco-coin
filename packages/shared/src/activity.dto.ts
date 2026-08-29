@@ -222,8 +222,46 @@ export const UpdateSubmissionRoundSchema = z.object({
 });
 export type UpdateSubmissionRoundDto = z.infer<typeof UpdateSubmissionRoundSchema>;
 
+/**
+ * Why a round was refused.
+ *
+ * A closed list, not free text: a reason that cannot be counted cannot be
+ * reported on, and one that varies by officer cannot be learned from. 'OTHER'
+ * exists so the list does not have to grow every time something unusual
+ * happens -- the note carries the detail.
+ */
+export const REVIEW_REASONS = [
+  'NOT_A_TREE',      // the photo is not of a plant at all
+  'WRONG_TREE',      // a tree, but not the one this token is for
+  'DEAD_OR_DYING',   // present, but not alive
+  'PHOTO_UNCLEAR',   // too dark, blurred or close to judge
+  'WRONG_LOCATION',  // coordinates do not match the claim
+  'DUPLICATE',       // already submitted, by this household or another
+  'OTHER',
+] as const;
+
+export type ReviewReason = (typeof REVIEW_REASONS)[number];
+
+export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
+  NOT_A_TREE:     'Not a tree',
+  WRONG_TREE:     'A different tree',
+  DEAD_OR_DYING:  'Dead or dying',
+  PHOTO_UNCLEAR:  'Photo unclear',
+  WRONG_LOCATION: 'Wrong location',
+  DUPLICATE:      'Already submitted',
+  OTHER:          'Something else',
+};
+
 export const ReviewSubmissionSchema = z.object({
   status: z.enum(['APPROVED', 'REJECTED']),
+  // Required on a rejection. Refusing a household's claim without recording
+  // why is what makes the decision unreviewable later -- by an auditor, by the
+  // household appealing it, or by anyone measuring which failures are common.
+  reason: z.enum(REVIEW_REASONS).optional(),
+  note: z.string().max(500).optional(),
   verifierResponse: z.record(z.any()).optional()
+}).refine((d) => d.status !== 'REJECTED' || !!d.reason, {
+  message: 'A reason is required when rejecting a submission',
+  path: ['reason'],
 });
 export type ReviewSubmissionDto = z.infer<typeof ReviewSubmissionSchema>;

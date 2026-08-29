@@ -57,6 +57,15 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
     statusCode = err.statusCode;
     message = err.message;
     success = err.success;
+  } else if (err?.name === 'ZodError' && Array.isArray(err.issues)) {
+    // A failed validation is the caller's problem, not a server fault -- and
+    // the schemas already carry sentences written for a person. Without this
+    // the raw issue array fell through the branch below and surfaced as a 500
+    // reading '[{"code":"custom","message":...', which is neither the right
+    // status nor readable by anyone.
+    statusCode = 400;
+    message = err.issues.map((i: any) => i.message).filter(Boolean).join('; ')
+      || 'Some of the details sent were not valid';
   } else if (err.message) {
     message = err.message;
   }
