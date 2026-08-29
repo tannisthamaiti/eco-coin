@@ -9,6 +9,7 @@ import { theme } from '../../../styles/theme';
 import { ProfileGate } from '../../../components/ProfileGate';
 import { useMyWallet, useMyBalance, useMyTransactions } from '../../../hooks/useWallet';
 import { TreeTokens } from '../../../components/TreeTokens';
+import { CURRENCY_NAME, formatCurrency } from '../../../constants/currency';
 
 /**
  * The wallet, read from the database rather than the chain.
@@ -114,7 +115,7 @@ function WalletContent() {
       title = 'Swap';
       amountColor = '#EF4444';
       amountPrefix = '-';
-      subtitle = 'BWFT \u2192 USDC';
+      subtitle = `${CURRENCY_NAME} \u2192 USDC`;
     } else if (!isCredit) {
       iconName = 'arrow-up-outline';
       iconColor = '#EF4444';
@@ -149,7 +150,7 @@ function WalletContent() {
         <View style={[styles.txRight, { flexDirection: 'row', alignItems: 'center' }]}>
           <View style={{ alignItems: 'flex-end', marginRight: 12 }}>
             <Text variant="small" style={{ fontWeight: '600', color: amountColor, marginBottom: 2 }}>
-              {amountPrefix}{item.amount} BWFT
+              {amountPrefix}{formatCurrency(item.amount)}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={16} color="#C4C4C4" />
@@ -165,7 +166,7 @@ function WalletContent() {
           <View style={{ flex: 1 }}>
             <Text variant="heading" style={styles.headerTitle}>Wallet</Text>
             <Text variant="paragraph" style={styles.headerSubtitle}>
-              Manage your BWFT balance and wallet details.
+              Manage your {CURRENCY_NAME} balance and wallet details.
             </Text>
           </View>
         </View>
@@ -190,8 +191,9 @@ function WalletContent() {
           </View>
 
           <Text style={styles.cardBalance}>
-            {isLoadingBalance ? "..." : (balanceData?.balance ?? "0")} BWFT
+            {isLoadingBalance ? "..." : (balanceData?.balance ?? "0")}
           </Text>
+          <Text style={styles.cardCurrency}>{CURRENCY_NAME}</Text>
 
           {/* The address card only when there IS an address. Previously this
               screen refused to render at all without one. */}
@@ -221,7 +223,7 @@ function WalletContent() {
               {/* Says where the number comes from. A household reading a
                   balance deserves to know whether it is a promise or a record,
                   and this one is a record of what officers have approved. */}
-              Every coin below was approved by an officer and is recorded against your account.
+              Every unit of {CURRENCY_NAME} below was approved by an officer and is recorded against your account.
               {balanceData?.pendingOnChain
                 ? ` ${balanceData.pendingOnChain} not yet written to the blockchain — this does not affect what you have earned.`
                 : ''}
@@ -468,6 +470,16 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 34,
     fontWeight: 'bold',
+  },
+  // The name sits under the figure rather than beside it. "10 Rainbow
+  // Currency" on one 34px line wraps on a narrow phone and breaks the card;
+  // this also puts the emphasis where it belongs, on the amount.
+  cardCurrency: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 14,
+    fontWeight: '600',
+    letterSpacing: 0.4,
+    marginTop: 2,
     marginBottom: 12,
   },
   fiatPill: {

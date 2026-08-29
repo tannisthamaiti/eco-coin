@@ -2,6 +2,7 @@ import React from 'react';
 import { View, StyleSheet, TextInput, Image } from 'react-native';
 import { Text } from '../Text';
 import { colors, theme } from '../../styles/theme';
+import { CURRENCY_NAME } from '../../constants/currency';
 
 interface Props {
   photoUrl: string | null;
@@ -26,7 +27,7 @@ export function TreePlantationV0_1_RewardForm({ photoUrl, rewardKeys, eventRewar
           <View key={key} style={styles.rewardRow}>
             <View style={{ flex: 1 }}>
               <Text variant="paragraph" style={{ textTransform: 'capitalize' }}>{key}</Text>
-              <Text variant="small" color="textSecondary">{eventRewards[key]} coins each</Text>
+              <Text variant="small" color="textSecondary">{eventRewards[key]} {CURRENCY_NAME} each</Text>
             </View>
             <TextInput
               style={styles.quantityInput}

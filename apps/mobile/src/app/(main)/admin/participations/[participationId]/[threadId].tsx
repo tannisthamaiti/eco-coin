@@ -9,6 +9,7 @@ import { TreePlantationVersion0_1, REVIEW_REASONS, REVIEW_REASON_LABELS, type Re
 import { useAdminSubmissions, useReviewActivityRound } from '../../../../../hooks/useEvents';
 import { renderActivityRewardForm } from '../../../../../components/activities/FormRegistry';
 import { DuplicateNotice } from '../../../../../components/DuplicateNotice';
+import { CURRENCY_NAME, formatCurrency } from '../../../../../constants/currency';
 
 export default function AdminReviewThreadScreen() {
   const router = useRouter();
@@ -125,7 +126,7 @@ export default function AdminReviewThreadScreen() {
       data: {
         status: 'APPROVED',
         verifierResponse: { 
-          note: `Admin approved first round and credited ${totalCoins} coins.`,
+          note: `Admin approved first round and credited ${formatCurrency(totalCoins)}.`,
           coinReward: totalCoins,
           breakdown: quantities
         }
@@ -338,7 +339,7 @@ export default function AdminReviewThreadScreen() {
       <Modal visible={rewardModalVisible} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={styles.modalContainer}>
           <View style={styles.modalHeader}>
-            <Text variant="heading" color="text">Credit Coins</Text>
+            <Text variant="heading" color="text">Credit {CURRENCY_NAME}</Text>
             <TouchableOpacity onPress={() => setRewardModalVisible(false)}>
               <Ionicons name="close" size={24} color={colors.text} />
             </TouchableOpacity>
@@ -362,7 +363,7 @@ export default function AdminReviewThreadScreen() {
                 <ActivityIndicator color={colors.white} />
               ) : (
                 <Text variant="paragraph" color="white" style={{ fontWeight: '600' }}>
-                  Credit {rewardKeys.reduce((acc, k) => acc + ((quantities[k] || 0) * (eventRewards[k] || 0)), 0)} coins
+                  Credit {formatCurrency(rewardKeys.reduce((acc, k) => acc + ((quantities[k] || 0) * (eventRewards[k] || 0)), 0))}
                 </Text>
               )}
             </TouchableOpacity>

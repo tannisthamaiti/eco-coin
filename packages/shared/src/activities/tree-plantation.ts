@@ -31,11 +31,11 @@ export const TreePlantationVersion0_1 = {
         title: "Token Rewards per Tree Type",
         required: ["neem", "banyan", "peepal", "mango", "oak"],
         properties: {
-          neem: { type: "number", title: "Reward for Neem Tree (BWFT)", default: 10, minimum: 0 },
-          banyan: { type: "number", title: "Reward for Banyan Tree (BWFT)", default: 15, minimum: 0 },
-          peepal: { type: "number", title: "Reward for Peepal Tree (BWFT)", default: 15, minimum: 0 },
-          mango: { type: "number", title: "Reward for Mango Tree (BWFT)", default: 12, minimum: 0 },
-          oak: { type: "number", title: "Reward for Oak Tree (BWFT)", default: 20, minimum: 0 }
+          neem: { type: "number", title: "Reward for Neem Tree (Rainbow Currency)", default: 10, minimum: 0 },
+          banyan: { type: "number", title: "Reward for Banyan Tree (Rainbow Currency)", default: 15, minimum: 0 },
+          peepal: { type: "number", title: "Reward for Peepal Tree (Rainbow Currency)", default: 15, minimum: 0 },
+          mango: { type: "number", title: "Reward for Mango Tree (Rainbow Currency)", default: 12, minimum: 0 },
+          oak: { type: "number", title: "Reward for Oak Tree (Rainbow Currency)", default: 20, minimum: 0 }
         }
       },
       eligibility: {

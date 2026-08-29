@@ -8,6 +8,7 @@ import { useMyTokens } from '../hooks/useEvents';
 import { useMyTransactions } from '../hooks/useWallet';
 import { STATE } from './TreeTokens';
 import { formatDeadline, isDueSoon } from '../utils/deadline';
+import { formatCurrency } from '../constants/currency';
 import type { TreeToken } from '../api/event.api';
 
 /**
@@ -120,7 +121,7 @@ function buildCreditItems(txs: any[]): Item[] {
       icon: 'add-circle' as any,
       colour: STATE.ACTIVE.colour,
       bg: STATE.ACTIVE.bg,
-      title: `You received ${t.amount} coin${t.amount === 1 ? '' : 's'}`,
+      title: `You received ${formatCurrency(t.amount)}`,
       detail:
         `Approved on ${new Date(t.createdAt).toLocaleDateString(undefined, {
           day: 'numeric',
