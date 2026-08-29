@@ -737,7 +737,32 @@ export class EventService {
         if (!participant) throw new ApiError(404, "Participant not found");
 
         const { transactions } = await import('../../wallet/schema/wallet.schema.js');
-        
+
+        // One Power Utility token per profile per activity.
+        //
+        // Asked explicitly rather than inferred from a constraint violation:
+        // relying on the 23505 was fragile because Drizzle wraps driver errors
+        // and the SQLSTATE moves around depending on where it is caught. The
+        // unique index on (reference_id, reference_type) stays as the backstop
+        // for two reviewers approving at the same instant, but the ordinary
+        // path is a plain question with a plain answer.
+        const [alreadyRewarded] = await tx.select({ id: transactions.id })
+          .from(transactions)
+          .where(and(
+            eq(transactions.referenceId, participationId),
+            eq(transactions.referenceType, 'ACTIVITY_REWARD'),
+          ));
+
+        if (alreadyRewarded) {
+          // Not an error. A reviewer approving a later round of an
+          // already-rewarded participation is doing something legitimate; it
+          // simply must not pay again. Failing here would block the review.
+          console.log(
+            `[EventService] participation ${participationId} already rewarded; approving round ${submissionId} without minting again`,
+          );
+          return updatedThread;
+        }
+
         try {
           await tx.insert(transactions).values({
             accountId: participant.accountId,
@@ -746,9 +771,15 @@ export class EventService {
             amount: rewardAmount,
             type: 'CREDIT',
             status: 'PENDING',
-            referenceId: submissionId,
+            // Keyed on the PARTICIPATION, not the round. transactions has a
+            // unique index on (reference_id, reference_type), so this is what
+            // enforces one token per profile per activity: a participation is
+            // already unique per (event, account), so approving a second,
+            // third or tenth round cannot mint again. Keying on the round --
+            // as this did -- paid out once per approved round.
+            referenceId: participationId,
             referenceType: 'ACTIVITY_REWARD',
-            metadata: data.verifierResponse
+            metadata: { ...data.verifierResponse, roundId: submissionId }
           });
           
           // Real Blockchain Transaction
@@ -767,15 +798,27 @@ export class EventService {
             // Mark as completed and save the transaction hash
             await tx.update(transactions)
                .set({ status: 'COMPLETED', privyTxHash: txHash })
-               .where(and(eq(transactions.referenceId, submissionId), eq(transactions.referenceType, 'ACTIVITY_REWARD')));
+               .where(and(eq(transactions.referenceId, participationId), eq(transactions.referenceType, 'ACTIVITY_REWARD')));
           }
              
         } catch (error: any) {
-          // If duplicate unique key error on referenceId + referenceType, ignore or throw proper error
-          if (error.code === '23505') {
-            throw new ApiError(400, "Reward already credited for this round (Idempotency error)");
+          // 23505 now means "this profile has already been paid for this
+          // activity", which is the rule working -- not a failure. Approving a
+          // later round of an already-rewarded participation is a legitimate
+          // thing for a reviewer to do; it simply must not pay again. Throwing
+          // here would block the review itself.
+          // Drizzle wraps driver errors in DrizzleQueryError, so the postgres
+          // error carrying the SQLSTATE sits on .cause. Checking only
+          // error.code silently missed every duplicate and surfaced it as a
+          // 500, which rolled the whole review back.
+          const sqlState = error?.code ?? error?.cause?.code;
+          if (sqlState === '23505') {
+            console.log(
+              `[EventService] participation ${participationId} already rewarded; approving round ${submissionId} without minting again`,
+            );
+          } else {
+            throw error;
           }
-          throw error;
         }
       }
 
