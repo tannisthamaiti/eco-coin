@@ -31,6 +31,8 @@ export default function AdminReviewThreadScreen() {
 
   const thread = threads.find((t: any) => t.id === threadId);
   const history = thread?.history || [];
+  // From the same request that loads the thread -- no extra round trip.
+  const tokens = (response as any)?.data?.tokens ?? null;
 
   const flatListRef = React.useRef<FlatList>(null);
 
@@ -162,6 +164,40 @@ export default function AdminReviewThreadScreen() {
             </View>
           </View>
         </View>
+
+        {/* WHAT THIS HOUSEHOLD ALREADY HOLDS.
+            A reviewer deciding on one photograph needs the whole picture: how
+            many trees are still standing, how many lapsed or died, and how
+            close the household already is to this drive's ceiling. Without it
+            every approval is made blind to the other nine. */}
+        {tokens && (
+          <View style={styles.tokenBar}>
+            <View style={styles.tokenCounts}>
+              {(['ACTIVE', 'LAPSED', 'PENDING', 'DEAD'] as const)
+                .filter((k) => tokens.byState?.[k])
+                .map((k) => (
+                  <View key={k} style={styles.tokenChip}>
+                    <View style={[styles.tokenDot, { backgroundColor: TOKEN_COLOUR[k] }]} />
+                    <Text variant="small" style={styles.tokenChipText}>
+                      {tokens.byState[k]} {k.toLowerCase()}
+                    </Text>
+                  </View>
+                ))}
+              {tokens.total === 0 && (
+                <Text variant="small" color="textSecondary">No trees yet</Text>
+              )}
+            </View>
+            <View style={styles.tokenGranted}>
+              <Text variant="small" color="textSecondary" style={{ fontSize: 10 }}>TOKENS RECEIVED</Text>
+              <Text variant="subheading" color="text" style={{ fontSize: 17, fontWeight: '800' }}>
+                {tokens.granted}
+                <Text variant="small" color="textSecondary" style={{ fontSize: 12, fontWeight: '400' }}>
+                  {' '}/ {tokens.cap}
+                </Text>
+              </Text>
+            </View>
+          </View>
+        )}
 
       {isLoading ? (
         <View style={styles.centerContent}>
@@ -415,7 +451,24 @@ export default function AdminReviewThreadScreen() {
   );
 }
 
+// Matches the state colours used on the household's own wallet screen, so the
+// same token reads the same way to both sides.
+const TOKEN_COLOUR: Record<string, string> = {
+  ACTIVE: '#16A34A', LAPSED: '#D97706', PENDING: '#2563EB', DEAD: '#DC2626',
+};
+
 const styles = StyleSheet.create({
+  tokenBar: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    gap: 12, paddingHorizontal: theme.spacing.lg, paddingVertical: 10,
+    backgroundColor: colors.white,
+    borderBottomWidth: 1, borderBottomColor: colors.border,
+  },
+  tokenCounts: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, flex: 1, minWidth: 0 },
+  tokenChip: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  tokenDot: { width: 8, height: 8, borderRadius: 4 },
+  tokenChipText: { fontSize: 12, color: colors.text },
+  tokenGranted: { alignItems: 'flex-end' },
   rejectBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   rejectSheet: {
     backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18,

@@ -19,7 +19,10 @@ import type { TreeToken } from '../api/event.api';
  * go and photograph the tree or plant another.
  */
 
-const STATE: Record<
+// Exported so the notifications bell speaks the same visual language: a lapsed
+// token must be the same amber in both places, or the two screens describe the
+// same tree differently.
+export const STATE: Record<
   TreeToken['state'],
   { label: string; colour: string; bg: string; icon: any; hint: string }
 > = {

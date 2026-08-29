@@ -692,11 +692,40 @@ export class EventService {
        }
     }
 
+    // What this household has actually been granted, and what its tokens are
+    // worth right now. A reviewer deciding on a photo needs both: the tokens
+    // say how many trees are still standing, and the total says how close the
+    // household already is to the ceiling this drive sets.
+    let tokens = null;
+    if (participation) {
+      const rows = (await db.execute(sql`
+        select state, count(*)::int as n
+        from public.household_tokens(${participation.accountId})
+        group by state
+      `)) as unknown as { state: string; n: number }[];
+
+      const [granted] = (await db.execute(sql`
+        select coalesce(sum(amount), 0)::int as total
+        from public.transactions
+        where account_id = ${participation.accountId}
+          and reference_type = 'ACTIVITY_REWARD'
+      `)) as unknown as { total: number }[];
+
+      const cap = Number((event?.creationData as any)?.maxTokensPerProfile);
+      tokens = {
+        byState: rows.reduce((a, r) => ({ ...a, [r.state]: r.n }), {} as Record<string, number>),
+        total: rows.reduce((n, r) => n + r.n, 0),
+        granted: granted?.total ?? 0,
+        cap: Number.isFinite(cap) && cap > 0 ? cap : 1,
+      };
+    }
+
     return {
        threads: submissionThreads,
        event,
        activityVersion,
-       user
+       user,
+       tokens
     };
   }
 

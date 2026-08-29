@@ -99,8 +99,8 @@ export const updateActivityRound = async (participationId: string, threadId: str
   return response.data;
 };
 
-export const getAdminSubmissions = async (participationId: string): Promise<{ data: { threads: EventSubmissionThreadDto[], event: any, activityVersion: any, user: any } }> => {
-  const response = await apiClient.get<{ data: { threads: EventSubmissionThreadDto[], event: any, activityVersion: any, user: any } }>(`/activities/participations/${participationId}/submissions`);
+export const getAdminSubmissions = async (participationId: string): Promise<{ data: { threads: EventSubmissionThreadDto[], event: any, activityVersion: any, user: any, tokens: any } }> => {
+  const response = await apiClient.get<{ data: { threads: EventSubmissionThreadDto[], event: any, activityVersion: any, user: any, tokens: any } }>(`/activities/participations/${participationId}/submissions`);
   return response.data;
 };
 

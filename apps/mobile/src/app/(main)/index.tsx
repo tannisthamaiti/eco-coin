@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../../components/Text';
 import { Button } from '../../components/Button';
+import { NotificationsBell } from '../../components/NotificationsBell';
 import { theme } from '../../styles/theme';
 import { useUserProfiles } from '../../hooks/useUser';
 import { useProfileStore } from '../../store/profileStore';
@@ -63,7 +64,8 @@ export default function ProfileScreen() {
               Manage your accounts and verification status.
             </Text>
           </View>
-          
+
+          <NotificationsBell />
         </View>
         
         {isLoading ? (
