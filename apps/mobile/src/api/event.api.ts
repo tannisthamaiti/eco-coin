@@ -146,7 +146,13 @@ export type TreeToken = {
 };
 
 export const getMyTokens = async (): Promise<{
-  data: { tokens: TreeToken[]; summary: Record<string, number>; windowDays: number };
+  data: {
+    tokens: TreeToken[];
+    summary: Record<string, number>;
+    windowDays: number;
+    /** The real upkeep window. Minutes, because it can be short while testing. */
+    windowMins?: number;
+  };
 }> => {
   const response = await apiClient.get('/activities/tokens/my');
   return response.data;

@@ -9,6 +9,34 @@ import crypto from "crypto";
 import { getDuplicatePolicy } from "@repo/shared";
 import { recordSubmissionPhoto } from "./photo-hash.service.js";
 
+/**
+ * How long an approved photo keeps a tree's token ACTIVE.
+ *
+ * 90 days is the scheme's rule. It is an env var because at 90 days the LAPSED
+ * branch cannot be observed in a test -- you would wait a quarter to find out
+ * whether lapsing works at all. Set TOKEN_WINDOW_MINUTES=120 to watch a token
+ * lapse in two hours, and remove it to go back to the real rule; either way it
+ * is a restart, not a migration.
+ *
+ * REMEMBER TO UNSET THIS BEFORE ANY REAL DRIVE. A short window in production
+ * would lapse every household's tokens within hours, and while lapsing is
+ * reversible by a new photo, the wallet would be wrong for everyone until then.
+ */
+const NINETY_DAYS_IN_MINUTES = 129600;
+export const TOKEN_WINDOW_MINUTES = (() => {
+  const raw = Number(process.env.TOKEN_WINDOW_MINUTES);
+  // A non-numeric or nonsensical value falls back to the real rule rather than
+  // silently expiring everything: NaN would make every comparison false.
+  if (!Number.isFinite(raw) || raw <= 0) return NINETY_DAYS_IN_MINUTES;
+  if (raw !== NINETY_DAYS_IN_MINUTES) {
+    console.warn(
+      `[EventService] TOKEN_WINDOW_MINUTES=${raw} -- tokens lapse after ` +
+        `${(raw / 60).toFixed(1)}h, NOT the scheme's 90 days. Test setting.`,
+    );
+  }
+  return Math.floor(raw);
+})();
+
 export class EventService {
   async createEvent(data: CreateEventDto) {
     const [newEvent] = await db.insert(events).values({
@@ -461,9 +489,9 @@ export class EventService {
    * participation, t21 onward for the next -- so a household can read its own
    * planting history off the codes.
    */
-  async getHouseholdTokens(accountId: string, windowDays = 90) {
+  async getHouseholdTokens(accountId: string, windowMins = TOKEN_WINDOW_MINUTES) {
     const rows = await db.execute(sql`
-      select * from public.household_tokens(${accountId}, ${windowDays}::int)
+      select * from public.household_tokens(${accountId}, ${windowMins}::int)
     `);
     const tokens = rows as unknown as any[];
     // Counted here rather than in the client so every screen agrees on what
@@ -473,7 +501,15 @@ export class EventService {
       (acc, t) => ({ ...acc, [t.state]: (acc[t.state] ?? 0) + 1 }),
       {} as Record<string, number>,
     );
-    return { tokens, summary, windowDays };
+    // windowDays kept in the response for the existing client, rounded UP so a
+    // two-hour test window reports 1 rather than 0 -- a client that renders
+    // "photo needed every 0 days" would be worse than slightly imprecise.
+    return {
+      tokens,
+      summary,
+      windowMins,
+      windowDays: Math.max(1, Math.ceil(windowMins / 1440)),
+    };
   }
 
   /**
@@ -496,7 +532,7 @@ export class EventService {
     `);
 
     const [state] = (await db.execute(sql`
-      select * from public.token_state(${submissionId}::uuid, 90)
+      select * from public.token_state(${submissionId}::uuid, ${TOKEN_WINDOW_MINUTES}::int)
     `)) as unknown as any[];
     return state;
   }

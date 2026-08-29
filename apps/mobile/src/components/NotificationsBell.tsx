@@ -7,6 +7,7 @@ import { colors, theme } from '../styles/theme';
 import { useMyTokens } from '../hooks/useEvents';
 import { useMyTransactions } from '../hooks/useWallet';
 import { STATE } from './TreeTokens';
+import { formatDeadline, isDueSoon } from '../utils/deadline';
 import type { TreeToken } from '../api/event.api';
 
 /**
@@ -25,9 +26,6 @@ import type { TreeToken } from '../api/event.api';
  * a substitute for one.
  */
 
-/** Inside this many days, a token is close enough to lapsing to say so. */
-const DUE_SOON_DAYS = 14;
-
 /** How far back a credit still counts as news worth showing in the bell. */
 const CREDIT_RECENT_DAYS = 30;
 
@@ -41,9 +39,8 @@ type Item = {
   detail: string;
 };
 
-function buildItems(tokens: TreeToken[]): Item[] {
+function buildItems(tokens: TreeToken[], windowMins: number): Item[] {
   const items: Item[] = [];
-  const now = Date.now();
 
   for (const t of tokens) {
     if (t.state === 'LAPSED') {
@@ -60,8 +57,10 @@ function buildItems(tokens: TreeToken[]): Item[] {
     }
 
     if (t.state === 'ACTIVE' && t.expires_at) {
-      const days = Math.ceil((new Date(t.expires_at).getTime() - now) / 86400000);
-      if (days <= DUE_SOON_DAYS) {
+      // Scaled to the upkeep window, not a fixed 14 days: on a short test
+      // window every token would otherwise be "due soon" from the moment it
+      // was approved, and a bell that is always lit says nothing.
+      if (isDueSoon(t.expires_at, windowMins)) {
         items.push({
           key: 'due-' + t.token_code,
           rank: 1,
@@ -69,12 +68,7 @@ function buildItems(tokens: TreeToken[]): Item[] {
           colour: STATE.LAPSED.colour,
           bg: STATE.LAPSED.bg,
           title: `${t.token_code} needs a photo`,
-          detail:
-            days <= 0
-              ? 'Due now.'
-              : `Due in ${days} day${days === 1 ? '' : 's'}, by ${new Date(
-                  t.expires_at,
-                ).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}.`,
+          detail: `Due ${formatDeadline(t.expires_at)}.`,
         });
       }
       continue;
@@ -143,10 +137,14 @@ export function NotificationsBell() {
 
   const items = useMemo(() => {
     const txs = txData?.pages?.flatMap((p: any) => p.data) ?? [];
+    // The server owns the upkeep window; falling back to 90 days here would
+    // make the app disagree with the rule it is actually being judged by.
+    const windowMins = data?.data?.windowMins ?? 129600;
     // Credits first (rank -1), then lapsed, due-soon, waiting.
-    return [...buildCreditItems(txs), ...buildItems(data?.data?.tokens ?? [])].sort(
-      (a, b) => a.rank - b.rank,
-    );
+    return [
+      ...buildCreditItems(txs),
+      ...buildItems(data?.data?.tokens ?? [], windowMins),
+    ].sort((a, b) => a.rank - b.rank);
   }, [data, txData]);
 
   return (

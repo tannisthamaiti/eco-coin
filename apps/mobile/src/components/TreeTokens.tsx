@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Text } from './Text';
 import { colors, theme } from '../styles/theme';
 import { useMyTokens } from '../hooks/useEvents';
+import { formatDeadline } from '../utils/deadline';
 import type { TreeToken } from '../api/event.api';
 
 /**
@@ -121,10 +122,7 @@ export function TreeTokens() {
                         it is the date the household can still act before. */}
                     {t.state === 'ACTIVE' && t.expires_at && (
                       <Text variant="small" color="textSecondary" style={{ fontSize: 10, marginTop: 1 }}>
-                        Next photo due by{' '}
-                        {new Date(t.expires_at).toLocaleDateString(undefined, {
-                          day: 'numeric', month: 'short', year: 'numeric',
-                        })}
+                        Next photo due {formatDeadline(t.expires_at)}
                       </Text>
                     )}
                   </View>
