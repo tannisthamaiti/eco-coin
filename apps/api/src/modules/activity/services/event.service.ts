@@ -433,6 +433,54 @@ export class EventService {
     return { checked: true as const, policy, matches: rows as unknown as any[] };
   }
 
+  /**
+   * Every token a household holds, with its state worked out now rather than
+   * read from a stored flag.
+   *
+   * One token per tree. The code is t<batch><tree> -- t11, t12 for the first
+   * participation, t21 onward for the next -- so a household can read its own
+   * planting history off the codes.
+   */
+  async getHouseholdTokens(accountId: string, windowDays = 90) {
+    const rows = await db.execute(sql`
+      select * from public.household_tokens(${accountId}, ${windowDays}::int)
+    `);
+    const tokens = rows as unknown as any[];
+    // Counted here rather than in the client so every screen agrees on what
+    // "held" means: DEAD is gone for good, LAPSED is recoverable, PENDING has
+    // never been proved.
+    const summary = tokens.reduce(
+      (acc, t) => ({ ...acc, [t.state]: (acc[t.state] ?? 0) + 1 }),
+      {} as Record<string, number>,
+    );
+    return { tokens, summary, windowDays };
+  }
+
+  /**
+   * Record a tree as dead. Officer only, and PERMANENT -- unlike lapsing, no
+   * later photo revives it, which is why it is a deliberate action rather than
+   * something the upkeep window infers.
+   */
+  async markTreeDead(submissionId: string, adminId: string, reason: string) {
+    const [row] = await db.select().from(eventSubmissions)
+      .where(eq(eventSubmissions.id, submissionId));
+    if (!row) throw new ApiError(404, "No such tree");
+    if ((row as any).diedAt) {
+      throw new ApiError(400, "This tree is already recorded as dead");
+    }
+
+    await db.execute(sql`
+      update public.event_submissions
+         set died_at = now(), died_reason = ${reason}, died_by = ${adminId}::uuid
+       where id = ${submissionId}
+    `);
+
+    const [state] = (await db.execute(sql`
+      select * from public.token_state(${submissionId}::uuid, 90)
+    `)) as unknown as any[];
+    return state;
+  }
+
   async submitActivityRound(accountId: string, participationId: string, threadId: string, data: CreateSubmissionRoundDto) {
     // 1. Fetch participation and activity details
     const [participationInfo] = await db

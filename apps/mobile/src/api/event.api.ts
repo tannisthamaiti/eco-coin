@@ -120,3 +120,23 @@ export const getRoundDuplicates = async (
   const response = await apiClient.get(`/activities/submissions/rounds/${roundId}/duplicates`);
   return response.data;
 };
+
+export type TreeToken = {
+  token_code: string;
+  submission_id: string;
+  event_id: string;
+  event_title: string;
+  batch_no: number;
+  tree_no: number;
+  /** ACTIVE | LAPSED | DEAD | PENDING -- see token_state in the database. */
+  state: 'ACTIVE' | 'LAPSED' | 'DEAD' | 'PENDING';
+  last_proof: string | null;
+  expires_at: string | null;
+};
+
+export const getMyTokens = async (): Promise<{
+  data: { tokens: TreeToken[]; summary: Record<string, number>; windowDays: number };
+}> => {
+  const response = await apiClient.get('/activities/tokens/my');
+  return response.data;
+};

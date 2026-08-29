@@ -98,6 +98,33 @@ export class EventController {
     }
   }
 
+  /** The signed-in household's own tokens. */
+  async getMyTokens(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { accountId } = await eventService.resolveOwnProfile((req as any).user.userId);
+      const result = await eventService.getHouseholdTokens(accountId);
+      res.status(200).json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** Officer records a tree as dead. Permanent. */
+  async markTreeDead(req: Request, res: Response, next: NextFunction) {
+    try {
+      const reason = String(req.body?.reason ?? '').trim();
+      if (!reason) throw new ApiError(400, "A reason is required to record a tree as dead");
+      const result = await eventService.markTreeDead(
+        req.params.submissionId as string,
+        (req as any).user.userId,
+        reason,
+      );
+      res.status(200).json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getMyParticipations(req: Request, res: Response, next: NextFunction) {
     try {
       const query = EventSearchQuerySchema.parse(req.query);

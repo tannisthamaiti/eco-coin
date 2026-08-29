@@ -9,6 +9,7 @@ import { Input } from '../../../components/Input';
 import { theme } from '../../../styles/theme';
 import { ProfileGate } from '../../../components/ProfileGate';
 import { useMyWallet, useLinkWallet, useMyBalance, useMyTransactions } from '../../../hooks/useWallet';
+import { TreeTokens } from '../../../components/TreeTokens';
 
 function WalletContent() {
   const { data: myWallet, isLoading: isLoadingWallet, error: walletError } = useMyWallet();
@@ -264,6 +265,17 @@ function WalletContent() {
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={20} color="#A0A0A0" />
+        </View>
+
+        {/* One token per tree, above the ledger.
+            The balance answers "how much"; this answers "which trees still
+            count, which lapsed, and which are gone" -- and only the second
+            tells a household whether to go and photograph something. */}
+        <View style={styles.transactionsHeader}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <Text variant="heading" style={{ fontSize: 20 }}>My trees</Text>
+          </View>
+          <TreeTokens />
         </View>
 
         <View style={styles.transactionsHeader}>

@@ -9,6 +9,8 @@ const router: Router = Router();
 router.get("/events/public", requireAuth, eventController.getPublicActiveEvents.bind(eventController));
 router.get("/events/public/:eventId", requireAuth, eventController.getPublicEventById.bind(eventController));
 router.post("/events/public/:eventId/participate", requireAuth, eventController.participateInEvent.bind(eventController));
+router.get("/tokens/my", requireAuth, eventController.getMyTokens.bind(eventController));
+router.patch("/tokens/:submissionId/dead", requireAdmin, eventController.markTreeDead.bind(eventController));
 router.get("/participations/my", requireAuth, eventController.getMyParticipations.bind(eventController));
 
 // Submissions (User)

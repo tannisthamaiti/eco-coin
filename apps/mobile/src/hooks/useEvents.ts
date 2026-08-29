@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { createEvent, getActiveEvents, getEventById, updateEvent, deleteEvent, getPublicActiveEvents, getPublicEventById, participateInEvent, getMyParticipations, getEventParticipants, getMySubmissions, createSubmissionThread, submitActivityRound, updateActivityRound, getAdminSubmissions, reviewActivityRound, getAllEventSubmissions, getRoundDuplicates } from '../api/event.api';
+import { createEvent, getActiveEvents, getEventById, updateEvent, deleteEvent, getPublicActiveEvents, getPublicEventById, participateInEvent, getMyParticipations, getEventParticipants, getMySubmissions, createSubmissionThread, submitActivityRound, updateActivityRound, getAdminSubmissions, reviewActivityRound, getAllEventSubmissions, getRoundDuplicates, getMyTokens } from '../api/event.api';
 import { CreateEventDto, UpdateEventDto, EventSearchQueryDto, CreateEventParticipationDto, CreateSubmissionThreadDto, CreateSubmissionRoundDto, UpdateSubmissionRoundDto, ReviewSubmissionDto } from '@repo/shared';
 import { useProfileStore } from '../store/profileStore';
 
@@ -19,6 +19,7 @@ export const eventKeys = {
   mySubmissions: (participationId: string, accountId: string) => [...eventKeys.all, 'mySubmissions', participationId, accountId] as const,
   adminSubmissions: (participationId: string) => [...eventKeys.all, 'adminSubmissions', participationId] as const,
   roundDuplicates: (roundId: string) => [...eventKeys.all, 'roundDuplicates', roundId] as const,
+  myTokens: () => [...eventKeys.all, 'myTokens'] as const,
   allEventSubmissions: (eventId: string, query?: EventSearchQueryDto) => [...eventKeys.all, 'allEventSubmissions', eventId, query] as const,
 };
 
@@ -209,5 +210,21 @@ export function useRoundDuplicates(roundId: string, enabled = true) {
     queryFn: () => getRoundDuplicates(roundId),
     enabled: enabled && !!roundId,
     staleTime: 30_000,
+  });
+}
+
+/**
+ * The household's tree tokens.
+ *
+ * State is computed server-side from the last approved photo, so it is correct
+ * the moment it is read -- there is no stored flag to go stale between a
+ * token lapsing and something noticing.
+ */
+export function useMyTokens(enabled = true) {
+  return useQuery({
+    queryKey: eventKeys.myTokens(),
+    queryFn: getMyTokens,
+    enabled,
+    staleTime: 60_000,
   });
 }
