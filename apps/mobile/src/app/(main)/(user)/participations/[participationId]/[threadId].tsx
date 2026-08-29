@@ -12,12 +12,9 @@ import { uploadSubmissionPhoto } from '../../../../../utils/upload';
 
 export default function ParticipationThreadScreen() {
   const router = useRouter();
-  const { participationId, threadId, typeIdentifier } = useLocalSearchParams<{ participationId: string, threadId: string, typeIdentifier: string }>();
-  // We need to fetch the event to get the exact version for the user.
-  // Wait, does the user thread have access to the version? Yes, through useMySubmissions.
-  const version = '0.1'; // Fallback if missing, currently we don't return version in getMySubmissions
+  const { participationId, threadId, typeIdentifier: paramTypeIdentifier } =
+    useLocalSearchParams<{ participationId: string, threadId: string, typeIdentifier: string }>();
   
-  const actTheme = getActivityTheme(typeIdentifier);
   
   const [isModalVisible, setIsModalVisible] = React.useState(false);
   const [activePhotoUrl, setActivePhotoUrl] = React.useState<string | null>(null);
@@ -36,6 +33,15 @@ export default function ParticipationThreadScreen() {
   );
 
   const threads = response?.data || [];
+
+  // The activity comes from the server now. It used to come from a navigation
+  // parameter, which is undefined on any route that does not pass it -- the
+  // form then failed to render, the payload went out empty, and the household
+  // got a 400 with nothing they could do about it. The parameter is still
+  // honoured as a fallback so a deep link that supplies it still works.
+  const typeIdentifier = response?.activity?.typeIdentifier ?? paramTypeIdentifier;
+  const version = response?.activity?.version ?? '0.1';
+  const actTheme = getActivityTheme(typeIdentifier);
   const thread = threads.find(t => t.id === threadId);
   const history = thread?.history || [];
 

@@ -154,7 +154,9 @@ export class EventController {
       // Same rule as getMyParticipations: resolved from the token, not the query.
       const { accountId } = await eventService.resolveOwnProfile((req as any).user.userId);
       const result = await eventService.getMySubmissions(accountId, req.params.participationId as string);
-      res.status(200).json({ success: true, data: result });
+      // `data` stays the threads array so an already-installed build keeps
+      // working; the activity rides alongside it rather than reshaping it.
+      res.status(200).json({ success: true, data: result.threads, activity: result.activity });
     } catch (error) {
       next(error);
     }

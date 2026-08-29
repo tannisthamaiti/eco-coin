@@ -384,7 +384,27 @@ export class EventService {
     const submissionThreads = await db.select().from(eventSubmissions)
       .where(eq(eventSubmissions.participationId, participationId));
 
-    return submissionThreads;
+    // The activity this participation belongs to.
+    //
+    // Returned because the screen that renders the submission form needs the
+    // type and version to choose one, and previously had neither: it read the
+    // type from a navigation parameter -- undefined whenever the user arrived
+    // by a route that did not pass it -- and hardcoded the version to '0.1'.
+    // The result was a form that silently failed to render, an empty payload,
+    // and a 400 the household could do nothing about.
+    const [activity] = await db
+      .select({
+        typeIdentifier: activityTypes.typeIdentifier,
+        version: activityVersions.version,
+        eventTitle: events.title,
+      })
+      .from(eventParticipations)
+      .innerJoin(events, eq(eventParticipations.eventId, events.id))
+      .innerJoin(activityVersions, eq(events.activityVersionId, activityVersions.id))
+      .innerJoin(activityTypes, eq(activityVersions.activityTypeId, activityTypes.id))
+      .where(eq(eventParticipations.id, participationId));
+
+    return { threads: submissionThreads, activity: activity ?? null };
   }
 
   async createSubmissionThread(accountId: string, participationId: string, data: CreateSubmissionThreadDto) {

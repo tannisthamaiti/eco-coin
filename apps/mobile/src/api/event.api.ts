@@ -66,11 +66,22 @@ export const getAllEventSubmissions = async (eventId: string, query?: EventSearc
   return response.data;
 };
 
-export const getMySubmissions = async (participationId: string, accountId: string): Promise<{ data: EventSubmissionThreadDto[] }> => {
-  const response = await apiClient.get<{ data: EventSubmissionThreadDto[] }>(`/activities/participations/my/${participationId}/submissions`, {
+export const getMySubmissions = async (
+  participationId: string,
+  accountId: string,
+): Promise<{
+  data: EventSubmissionThreadDto[];
+  /** Which activity this participation belongs to. Null if it could not be resolved. */
+  activity: { typeIdentifier: string; version: string; eventTitle: string } | null;
+}> => {
+  const response = await apiClient.get<{
+    data: EventSubmissionThreadDto[];
+    activity: { typeIdentifier: string; version: string; eventTitle: string } | null;
+  }>(`/activities/participations/my/${participationId}/submissions`, {
     params: { accountId }
   });
-  return response.data;
+  // Older servers do not send `activity`; null keeps the caller's fallback path.
+  return { data: response.data.data, activity: response.data.activity ?? null };
 };
 
 export const createSubmissionThread = async (participationId: string, data: { accountId: string, name: string }): Promise<{ data: EventSubmissionThreadDto }> => {
