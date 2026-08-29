@@ -1,66 +1,35 @@
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, Alert, ActivityIndicator, TouchableOpacity, ScrollView, ImageBackground, RefreshControl, FlatList, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { usePrivy, useLoginWithEmail, useEmbeddedEthereumWallet } from '@privy-io/expo';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../../../components/Text';
 import { Button } from '../../../components/Button';
 import { Input } from '../../../components/Input';
 import { theme } from '../../../styles/theme';
 import { ProfileGate } from '../../../components/ProfileGate';
-import { useMyWallet, useLinkWallet, useMyBalance, useMyTransactions } from '../../../hooks/useWallet';
+import { useMyWallet, useMyBalance, useMyTransactions } from '../../../hooks/useWallet';
 import { TreeTokens } from '../../../components/TreeTokens';
 
+/**
+ * The wallet, read from the database rather than the chain.
+ *
+ * Privy is gone from this screen. It gated everything behind "Setup Wallet",
+ * which meant a household that had earned tokens saw a sign-up prompt instead
+ * of their balance -- and because rewards are written PENDING and only marked
+ * COMPLETED once a mint succeeds, no wallet anywhere in the system meant every
+ * credit stayed PENDING and the chain balance read zero. The ledger had the
+ * tokens; nothing displayed them.
+ *
+ * The chain is not removed from the backend -- minting still runs when a wallet
+ * exists, and the address card below still appears for anyone who has one. What
+ * changed is that the DATABASE is now the source of truth for what a household
+ * is shown, so the screen works with or without web3 behind it.
+ */
 function WalletContent() {
-  const { data: myWallet, isLoading: isLoadingWallet, error: walletError } = useMyWallet();
-  const { data: balanceData, isLoading: isLoadingBalance, refetch: refetchBalance, isRefetching: isRefetchingBalance } = useMyBalance(!!myWallet);
-  const linkWalletMutation = useLinkWallet();
-  const { user, isReady, logout } = usePrivy();
-  const { wallets: embeddedWallets, create: createWallet } = useEmbeddedEthereumWallet();
-  
-  const [email, setEmail] = useState('');
-  const [otp, setOtp] = useState('');
-  const [step, setStep] = useState<'INITIAL' | 'ENTER_EMAIL' | 'ENTER_OTP'>('INITIAL');
-  
-  const { state, sendCode, loginWithCode } = useLoginWithEmail({
-    onError: (err) => {
-      Alert.alert("Error", err.message || "Failed to process OTP");
-    }
-  });
-
-  // Watch for Privy User creation to link the wallet to our backend
-  useEffect(() => {
-    if (user && !myWallet && !linkWalletMutation.isPending && !linkWalletMutation.isSuccess) {
-      const embeddedWalletAddress = (user.linked_accounts?.find(
-        (acc: any) => acc.type === 'wallet' && acc.wallet_client_type === 'privy'
-      ) as any)?.address;
-
-      if (!embeddedWalletAddress && embeddedWallets.length === 0) {
-        // They logged in, but don't have an embedded wallet yet. 
-        // This handles cases where they logged in *before* we added `createOnLogin: 'all-users'`
-        createWallet().catch(console.error);
-        return;
-      }
-
-      if (embeddedWalletAddress) {
-        linkWalletMutation.mutate({
-          walletAddress: embeddedWalletAddress,
-          privyUserId: user.id,
-          email: email || undefined
-        }, {
-          onSuccess: () => {
-            Alert.alert("Success", "Wallet successfully linked!");
-          },
-          onError: (err: any) => {
-            Alert.alert("Link Error", err?.response?.data?.message || "Failed to link wallet to your profile.");
-            // Log them out of Privy if backend link fails so they can retry
-            logout();
-            setStep('INITIAL');
-          }
-        });
-      }
-    }
-  }, [user, myWallet, linkWalletMutation.isPending, embeddedWallets]);
+  // Still fetched, but no longer a gate: it only decides whether the on-chain
+  // address card is worth showing. A 404 here is a normal state, not an error.
+  const { data: myWallet, isLoading: isLoadingWallet } = useMyWallet();
+  const { data: balanceData, isLoading: isLoadingBalance, refetch: refetchBalance, isRefetching: isRefetchingBalance } = useMyBalance(true);
 
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'RECEIVED' | 'SENT' | 'SWAP'>('ALL');
   
@@ -99,7 +68,7 @@ function WalletContent() {
     isFetchingNextPage,
     refetch: refetchTransactions,
     isRefetching: isRefetchingTransactions
-  } = useMyTransactions(getFilterDates(), !!myWallet);
+  } = useMyTransactions(getFilterDates(), true);
 
   const allTransactions = (transactionsData?.pages.flatMap((page: any) => page.data) || []).filter((tx: any) => {
     if (typeFilter === 'ALL') return true;
@@ -114,28 +83,12 @@ function WalletContent() {
     refetchTransactions();
   }, [refetchBalance, refetchTransactions]);
 
-  if (isLoadingWallet || !isReady || linkWalletMutation.isPending) {
+  if (isLoadingWallet && isLoadingBalance) {
     return (
       <View style={styles.centerContent}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
         <Text variant="paragraph" style={{ marginTop: theme.spacing.md }}>
-          {!isReady 
-            ? "Initializing Privy SDK..." 
-            : linkWalletMutation.isPending 
-              ? "Linking wallet securely..." 
-              : "Loading wallet..."}
-        </Text>
-      </View>
-    );
-  }
-
-  // If user is logged into Privy but doesn't have a linked backend wallet yet, show loading
-  if (user && !myWallet) {
-    return (
-      <View style={styles.centerContent}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text variant="paragraph" style={{ marginTop: theme.spacing.md }}>
-          Creating your secure Web3 wallet...
+          Loading wallet...
         </Text>
       </View>
     );
@@ -205,8 +158,7 @@ function WalletContent() {
     );
   };
 
-  // 1. USER ALREADY HAS A WALLET LINKED IN BACKEND
-  if (myWallet) {
+  {
     const renderHeader = () => (
       <View>
         <View style={styles.header}>
@@ -238,33 +190,43 @@ function WalletContent() {
           </View>
 
           <Text style={styles.cardBalance}>
-            {isLoadingBalance ? "..." : (balanceData?.balance || "0.00")} BWFT
+            {isLoadingBalance ? "..." : (balanceData?.balance ?? "0")} BWFT
           </Text>
-          
-          <View style={styles.cardDivider} />
-          
-          <Text style={styles.walletAddressLabel}>Wallet Address</Text>
-          <View style={styles.addressPill}>
-            <Text style={styles.addressText} numberOfLines={1} ellipsizeMode="middle">
-              {myWallet.address}
-            </Text>
-            <TouchableOpacity onPress={() => { /* TODO: copy to clipboard */ }}>
-              <Ionicons name="copy-outline" size={16} color="rgba(255,255,255,0.8)" />
-            </TouchableOpacity>
-          </View>
+
+          {/* The address card only when there IS an address. Previously this
+              screen refused to render at all without one. */}
+          {myWallet?.address ? (
+            <>
+              <View style={styles.cardDivider} />
+              <Text style={styles.walletAddressLabel}>Wallet Address</Text>
+              <View style={styles.addressPill}>
+                <Text style={styles.addressText} numberOfLines={1} ellipsizeMode="middle">
+                  {myWallet.address}
+                </Text>
+                <TouchableOpacity onPress={() => { /* TODO: copy to clipboard */ }}>
+                  <Ionicons name="copy-outline" size={16} color="rgba(255,255,255,0.8)" />
+                </TouchableOpacity>
+              </View>
+            </>
+          ) : null}
         </ImageBackground>
 
         <View style={styles.infoBoxContainer}>
           <View style={styles.shieldCircle}>
-            <Ionicons name="shield-checkmark-outline" size={24} color="#0F47D4" />
+            <Ionicons name="server-outline" size={24} color="#0F47D4" />
           </View>
           <View style={styles.infoTextContainer}>
-            <Text variant="paragraph" weight="bold" style={styles.infoTitle}>Self-Custodial & Secure</Text>
+            <Text variant="paragraph" weight="bold" style={styles.infoTitle}>Your record with us</Text>
             <Text variant="small" style={styles.infoDescription}>
-              This is a self-custodial wallet secured by Privy. Your coins are stored directly on the Linea Sepolia blockchain.
+              {/* Says where the number comes from. A household reading a
+                  balance deserves to know whether it is a promise or a record,
+                  and this one is a record of what officers have approved. */}
+              Every coin below was approved by an officer and is recorded against your account.
+              {balanceData?.pendingOnChain
+                ? ` ${balanceData.pendingOnChain} not yet written to the blockchain — this does not affect what you have earned.`
+                : ''}
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={20} color="#A0A0A0" />
         </View>
 
         {/* One token per tree, above the ledger.
@@ -409,90 +371,6 @@ function WalletContent() {
       </View>
     );
   }
-
-  // 2. USER DOES NOT HAVE A WALLET -> SHOW CREATION FLOW
-  const handleSendCode = async () => {
-    if (!email || !email.includes('@')) {
-      Alert.alert("Invalid Email", "Please enter a valid email address.");
-      return;
-    }
-    await sendCode({ email });
-    setStep('ENTER_OTP');
-  };
-
-  const handleVerifyCode = async () => {
-    if (otp.length < 6) {
-      Alert.alert("Invalid OTP", "Please enter the 6-digit code.");
-      return;
-    }
-    await loginWithCode({ code: otp, email });
-  };
-
-  return (
-    <View style={styles.setupContainer}>
-      <View style={styles.setupHeader}>
-        <Ionicons name="shield-checkmark" size={60} color={theme.colors.primary} />
-        <Text variant="heading" style={styles.setupTitle}>Secure Web3 Wallet</Text>
-        <Text variant="paragraph" color="textSecondary" style={{ textAlign: 'center' }}>
-          We use Privy to create a self-custodial wallet for you. You fully own your coins.
-        </Text>
-      </View>
-
-      {step === 'INITIAL' && (
-        <Button 
-          title="Setup Wallet" 
-          onPress={() => setStep('ENTER_EMAIL')}
-        />
-      )}
-
-      {step === 'ENTER_EMAIL' && (
-        <View style={styles.formGroup}>
-          <Text variant="small" weight="bold" style={{ marginBottom: 8 }}>Enter your Email</Text>
-          <Input 
-            placeholder="eco@example.com"
-            value={email}
-            onChangeText={setEmail}
-            autoCapitalize="none"
-            keyboardType="email-address"
-          />
-          <Button 
-            title={state.status === 'sending-code' ? "Sending..." : "Send Verification Code"} 
-            onPress={handleSendCode} 
-            disabled={state.status === 'sending-code'}
-            style={{ marginTop: 16 }}
-          />
-          <TouchableOpacity onPress={() => setStep('INITIAL')} style={styles.backLink}>
-            <Text variant="small" color="primary">Cancel</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {step === 'ENTER_OTP' && (
-        <View style={styles.formGroup}>
-          <Text variant="small" weight="bold" style={{ marginBottom: 8 }}>Enter 6-Digit Code</Text>
-          <Text variant="small" color="textSecondary" style={{ marginBottom: 16 }}>
-            Sent to {email}
-          </Text>
-          <Input 
-            placeholder="123456"
-            value={otp}
-            onChangeText={setOtp}
-            keyboardType="numeric"
-            maxLength={6}
-          />
-          <Button 
-            title={state.status === 'submitting-code' ? "Verifying..." : "Verify & Create Wallet"} 
-            onPress={handleVerifyCode} 
-            disabled={state.status === 'submitting-code'}
-            style={{ marginTop: 16 }}
-          />
-          <TouchableOpacity onPress={() => setStep('ENTER_EMAIL')} style={styles.backLink}>
-            <Text variant="small" color="primary">Back to Email</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-    </View>
-  );
 }
 
 export default function WalletScreen() {

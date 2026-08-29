@@ -12,8 +12,21 @@ export const linkWallet = async (data: LinkWalletDto): Promise<WalletDetails> =>
   return response.data.data;
 };
 
-export const getMyBalance = async (): Promise<{ balance: string }> => {
-  const response = await apiClient.get<ApiResponse<{ balance: string }>>('/wallets/me/balance');
+/**
+ * The balance as the ledger records it: approved credits less debits.
+ *
+ * `pendingOnChain` is the part not yet minted. Kept separate rather than
+ * subtracted, because an officer's approval is what earns a coin -- the mint is
+ * a later step, and netting it out is what previously showed households zero.
+ */
+export type BalanceSummary = {
+  balance: string;
+  pendingOnChain?: number;
+  source?: 'ledger';
+};
+
+export const getMyBalance = async (): Promise<BalanceSummary> => {
+  const response = await apiClient.get<ApiResponse<BalanceSummary>>('/wallets/me/balance');
   return response.data.data;
 };
 

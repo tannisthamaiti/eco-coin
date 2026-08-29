@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Text } from './Text';
 import { colors, theme } from '../styles/theme';
 import { useMyTokens } from '../hooks/useEvents';
+import { useMyTransactions } from '../hooks/useWallet';
 import { STATE } from './TreeTokens';
 import type { TreeToken } from '../api/event.api';
 
@@ -26,6 +27,9 @@ import type { TreeToken } from '../api/event.api';
 
 /** Inside this many days, a token is close enough to lapsing to say so. */
 const DUE_SOON_DAYS = 14;
+
+/** How far back a credit still counts as news worth showing in the bell. */
+const CREDIT_RECENT_DAYS = 30;
 
 type Item = {
   key: string;
@@ -93,12 +97,57 @@ function buildItems(tokens: TreeToken[]): Item[] {
   return items.sort((a, b) => a.rank - b.rank);
 }
 
+/**
+ * Coins credited in the ledger, shown as news.
+ *
+ * This is the one genuinely EVENT-shaped thing the bell can carry without a new
+ * table, because a transaction row already records when it happened. A credit
+ * inside the last month is what a household most wants the bell to tell them:
+ * "your photo was accepted and you were paid".
+ *
+ * PENDING counts. The status tracks whether the coins reached the blockchain,
+ * not whether they were earned -- an officer approved them either way, and with
+ * no wallet linked every credit sits at PENDING forever. Hiding those is
+ * precisely the bug that made the wallet read zero.
+ */
+function buildCreditItems(txs: any[]): Item[] {
+  const cutoff = Date.now() - CREDIT_RECENT_DAYS * 86400000;
+
+  return txs
+    .filter(
+      (t) =>
+        t?.type === 'CREDIT' &&
+        t?.status !== 'FAILED' &&
+        new Date(t.createdAt).getTime() >= cutoff,
+    )
+    .map((t) => ({
+      key: 'credit-' + t.id,
+      rank: -1, // Good news sits above the chores.
+      icon: 'add-circle' as any,
+      colour: STATE.ACTIVE.colour,
+      bg: STATE.ACTIVE.bg,
+      title: `You received ${t.amount} coin${t.amount === 1 ? '' : 's'}`,
+      detail:
+        `Approved on ${new Date(t.createdAt).toLocaleDateString(undefined, {
+          day: 'numeric',
+          month: 'short',
+        })}` + (t.status === 'PENDING' ? ' · not yet on the blockchain' : ''),
+    }));
+}
+
 export function NotificationsBell() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const { data } = useMyTokens();
+  const { data: txData } = useMyTransactions({}, true);
 
-  const items = useMemo(() => buildItems(data?.data?.tokens ?? []), [data]);
+  const items = useMemo(() => {
+    const txs = txData?.pages?.flatMap((p: any) => p.data) ?? [];
+    // Credits first (rank -1), then lapsed, due-soon, waiting.
+    return [...buildCreditItems(txs), ...buildItems(data?.data?.tokens ?? [])].sort(
+      (a, b) => a.rank - b.rank,
+    );
+  }, [data, txData]);
 
   return (
     <>
@@ -126,7 +175,7 @@ export function NotificationsBell() {
         <View style={styles.backdrop}>
           <View style={styles.sheet}>
             <View style={styles.sheetHeader}>
-              <Text variant="subheading" color="text">What needs attention</Text>
+              <Text variant="subheading" color="text">Updates</Text>
               <TouchableOpacity onPress={() => setOpen(false)} accessibilityLabel="Close">
                 <Ionicons name="close" size={22} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -136,7 +185,7 @@ export function NotificationsBell() {
               <View style={styles.empty}>
                 <Ionicons name="checkmark-circle-outline" size={30} color="#16A34A" />
                 <Text variant="paragraph" color="textSecondary" style={{ marginTop: 8, textAlign: 'center' }}>
-                  Nothing needs a photo right now.
+                  Nothing new. No tree needs a photo right now.
                 </Text>
               </View>
             ) : (
