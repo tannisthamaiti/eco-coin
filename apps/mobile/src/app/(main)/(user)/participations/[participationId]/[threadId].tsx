@@ -8,6 +8,7 @@ import { colors, theme } from '../../../../../styles/theme';
 import { getActivityTheme } from '../../../../../styles/activityTheme';
 import { useMySubmissions, useSubmitActivityRound } from '../../../../../hooks/useEvents';
 import { renderActivitySubmissionForm } from '../../../../../components/activities/FormRegistry';
+import { REVIEW_REASON_LABELS, REVIEW_REASON_FOR_HOUSEHOLD, type ReviewReason } from '@repo/shared';
 import { uploadSubmissionPhoto } from '../../../../../utils/upload';
 
 export default function ParticipationThreadScreen() {
@@ -50,6 +51,16 @@ export default function ParticipationThreadScreen() {
     if (typeIdentifier === 'TREE_PLANTATION') {
       if (!formData.photoUrl || !formData.latitude || !formData.longitude) {
         Alert.alert("Missing Fields", "Please provide a photo and fetch your location.");
+        return;
+      }
+    }
+
+    // Checked here too, not just server-side: without it the upload runs, the
+    // request goes out and the student gets a 400 they cannot act on. No
+    // location asked for -- a website registration has none.
+    if (typeIdentifier === 'GREEN_OLYMPIAD') {
+      if (!formData.photoUrl) {
+        Alert.alert("Missing proof", "Please add a screenshot of your registration confirmation.");
         return;
       }
     }
@@ -199,13 +210,45 @@ export default function ParticipationThreadScreen() {
                   </View>
                 </View>
 
+                {/* Why it was refused.
+                    The officer has always had to give a reason -- the DTO
+                    rejects a rejection without one -- but it was stored and
+                    never shown, so a household saw a red icon and nothing
+                    else. Told nothing, they cannot tell whether to photograph
+                    the tree again or give up, and will do neither. */}
+                {item.status === 'REJECTED' && (
+                  <View style={styles.adminBubbleContainer}>
+                    <View style={styles.rejectBubble}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                        <Ionicons name="alert-circle" size={16} color="#991B1B" />
+                        <Text variant="small" style={{ fontWeight: 'bold', color: '#991B1B' }}>
+                          {item.reason
+                            ? REVIEW_REASON_LABELS[item.reason as ReviewReason] ?? 'Not accepted'
+                            : 'Not accepted'}
+                        </Text>
+                      </View>
+                      <Text variant="paragraph" color="text">
+                        {item.reason
+                          ? REVIEW_REASON_FOR_HOUSEHOLD[item.reason as ReviewReason] ??
+                            'Your officer did not accept this photo.'
+                          : /* Rejected before reasons were required. Saying so
+                               beats inventing one. */
+                            'Your officer did not accept this photo. Please send a new one.'}
+                      </Text>
+                      <View style={styles.bubbleFooter}>
+                        <Text variant="small" style={{ fontSize: 10, color: 'rgba(0,0,0,0.5)' }}>{timeString}</Text>
+                      </View>
+                    </View>
+                  </View>
+                )}
+
                 {/* Admin Note Bubble */}
-                {item.verifierResponse?.note && (
+                {(item.note || item.verifierResponse?.note) && (
                   <View style={styles.adminBubbleContainer}>
                     <View style={styles.adminBubble}>
                       <Text variant="small" color="text" style={{ fontWeight: 'bold', marginBottom: 2 }}>Admin Note</Text>
                       <Text variant="paragraph" color="text">
-                        {item.verifierResponse.note}
+                        {item.note || item.verifierResponse?.note}
                       </Text>
                       <View style={styles.bubbleFooter}>
                         <Text variant="small" style={{ fontSize: 10, color: 'rgba(0,0,0,0.5)' }}>{timeString}</Text>
@@ -299,6 +342,10 @@ const styles = StyleSheet.create({
   chatImage: { width: 240, height: 160, borderRadius: 8, marginBottom: 6, backgroundColor: '#E2E8F0' },
   adminBubbleContainer: { alignItems: 'flex-start', marginTop: 4 },
   adminBubble: { backgroundColor: colors.white, borderRadius: 12, borderTopLeftRadius: 4, padding: 10, paddingBottom: 6, maxWidth: '85%', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 1, elevation: 1 },
+  // Same shape as the admin bubble, but unmistakably a refusal: a household
+  // scrolling a thread must not have to read the text to know which rounds
+  // were turned down.
+  rejectBubble: { backgroundColor: '#FEF2F2', borderRadius: 12, borderTopLeftRadius: 4, borderWidth: 1, borderColor: '#FECACA', padding: 10, paddingBottom: 6, maxWidth: '85%' },
   bubbleFooter: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', marginTop: 4 },
   emptyBubble: { backgroundColor: 'rgba(255,255,255,0.7)', padding: 12, borderRadius: 16 },
   dataBox: { marginTop: 2 },

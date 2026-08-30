@@ -237,11 +237,18 @@ export const REVIEW_REASONS = [
   'PHOTO_UNCLEAR',   // too dark, blurred or close to judge
   'WRONG_LOCATION',  // coordinates do not match the claim
   'DUPLICATE',       // already submitted, by this household or another
+  // Green Olympiad. The tree reasons above do not fit a registration
+  // screenshot -- an officer refusing one had only "Not a tree" or "Something
+  // else" to pick from, which records nothing anybody can act on later.
+  'NOT_A_REGISTRATION',  // the image is not a registration confirmation
+  'REGISTRATION_UNREADABLE', // it is one, but the details cannot be read
+  'DETAILS_MISMATCH',    // the name or school does not match the participant
   'OTHER',
 ] as const;
 
 export type ReviewReason = (typeof REVIEW_REASONS)[number];
 
+/** For the officer choosing one. Terse on purpose -- they have the photo open. */
 export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
   NOT_A_TREE:     'Not a tree',
   WRONG_TREE:     'A different tree',
@@ -249,7 +256,70 @@ export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
   PHOTO_UNCLEAR:  'Photo unclear',
   WRONG_LOCATION: 'Wrong location',
   DUPLICATE:      'Already submitted',
+  NOT_A_REGISTRATION:      'Not a registration',
+  REGISTRATION_UNREADABLE: 'Cannot read the details',
+  DETAILS_MISMATCH:        'Details do not match',
   OTHER:          'Something else',
+};
+
+/**
+ * Which reasons an officer may pick, by activity.
+ *
+ * Offering "Not a tree" when reviewing an olympiad registration is not merely
+ * untidy -- an officer picks the nearest thing, and the stored reason then
+ * describes something that never happened. The counts built on these become
+ * fiction.
+ */
+export const REVIEW_REASONS_BY_ACTIVITY: Record<string, readonly ReviewReason[]> = {
+  TREE_PLANTATION: [
+    'NOT_A_TREE', 'WRONG_TREE', 'DEAD_OR_DYING',
+    'PHOTO_UNCLEAR', 'WRONG_LOCATION', 'DUPLICATE', 'OTHER',
+  ],
+  GREEN_OLYMPIAD: [
+    'NOT_A_REGISTRATION', 'REGISTRATION_UNREADABLE', 'DETAILS_MISMATCH',
+    'PHOTO_UNCLEAR', 'DUPLICATE', 'OTHER',
+  ],
+};
+
+/** The list for an activity, falling back to everything for an unknown one. */
+export function reviewReasonsFor(typeIdentifier?: string): readonly ReviewReason[] {
+  return (typeIdentifier && REVIEW_REASONS_BY_ACTIVITY[typeIdentifier]) || REVIEW_REASONS;
+}
+
+/**
+ * What the HOUSEHOLD is told, which is not what the officer picked.
+ *
+ * "Not a tree" is a label for someone holding the photo and the decision. To
+ * the person refused it is a verdict with no next step, and the reason was
+ * previously never shown to them at all -- a rejection arrived as a red icon
+ * and nothing else. Each entry says what was wrong and what to do about it,
+ * because a household that cannot tell whether to re-photograph or give up
+ * will do neither.
+ *
+ * Plain words on purpose: these are read on a phone, often by someone for whom
+ * English is a second or third language.
+ */
+export const REVIEW_REASON_FOR_HOUSEHOLD: Record<ReviewReason, string> = {
+  NOT_A_TREE:
+    'The photo did not show a tree. Please send a photo of the tree you planted.',
+  WRONG_TREE:
+    'This looked like a different tree from the one this token is for. Please send a photo of the same tree.',
+  DEAD_OR_DYING:
+    'The tree did not look alive. If it has recovered, send a new photo. If it has died, tell your officer.',
+  PHOTO_UNCLEAR:
+    'The photo was too dark or blurred to check. Please send a clearer one, taken in daylight.',
+  WRONG_LOCATION:
+    'The location did not match where the tree was planted. Please take the photo at the tree.',
+  DUPLICATE:
+    'This photo had already been sent before. Please take a new photo of the tree today.',
+  NOT_A_REGISTRATION:
+    'This did not look like a Green Olympiad registration confirmation. Please send the confirmation screen.',
+  REGISTRATION_UNREADABLE:
+    'The registration details could not be read. Please send a clearer screenshot showing the full page.',
+  DETAILS_MISMATCH:
+    'The name or school on the registration did not match your details. Please check and send again.',
+  OTHER:
+    'Your officer has explained the problem in the note below.',
 };
 
 export const ReviewSubmissionSchema = z.object({

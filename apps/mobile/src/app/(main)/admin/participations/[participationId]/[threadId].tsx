@@ -5,7 +5,7 @@ import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../../../../../components/Text';
 import { colors, theme } from '../../../../../styles/theme';
-import { TreePlantationVersion0_1, REVIEW_REASONS, REVIEW_REASON_LABELS, type ReviewReason } from '@repo/shared';
+import { TreePlantationVersion0_1, reviewReasonsFor, REVIEW_REASON_LABELS, type ReviewReason } from '@repo/shared';
 import { useAdminSubmissions, useReviewActivityRound } from '../../../../../hooks/useEvents';
 import { renderActivityRewardForm } from '../../../../../components/activities/FormRegistry';
 import { DuplicateNotice } from '../../../../../components/DuplicateNotice';
@@ -391,7 +391,7 @@ export default function AdminReviewThreadScreen() {
             </View>
 
             <ScrollView style={{ maxHeight: 300 }}>
-              {REVIEW_REASONS.map((r) => {
+              {reviewReasonsFor(typeIdentifier).map((r) => {
                 const on = rejectReason === r;
                 return (
                   <TouchableOpacity
