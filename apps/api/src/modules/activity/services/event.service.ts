@@ -879,16 +879,16 @@ export class EventService {
         console.warn('[EventService] could not record review on submission_photos:', e?.message),
       );
 
-      // WHICH ACTIVITY THIS IS decides whether approving pays money at all.
+      // CURRENCY IS THE OFFICER'S DECISION, and separate from the token.
       //
-      // Tree plantation pays none: one tree earns one TOKEN, and the token is
-      // the event_submissions row itself. Crediting currency as well counted
-      // the same two trees twice -- "2 Active" under My trees and "2 Rainbow
-      // Currency" in the balance -- in units that mean different things.
+      // A tree earns a token by default and no money. An officer may still
+      // credit Rainbow Currency on top -- for a Green Olympiad registration,
+      // where currency IS the reward, or as a discretionary award on a tree.
+      // So the amount comes from the reviewer, not from the activity: the
+      // activity decides only what the app SUGGESTS.
       //
-      // Read from the activity rather than from whether the client sent an
-      // amount: a client that posts coinReward for a tree must not be able to
-      // mint currency by saying so.
+      // This endpoint is requireAdmin, so "the client sent an amount" and "an
+      // officer decided an amount" are the same statement here.
       const [act] = await tx
         .select({ typeIdentifier: activityTypes.typeIdentifier })
         .from(eventParticipations)
@@ -897,18 +897,10 @@ export class EventService {
         .innerJoin(activityTypes, eq(activityVersions.activityTypeId, activityTypes.id))
         .where(eq(eventParticipations.id, participationId));
 
-      const paysCurrency = getRewardModel(act?.typeIdentifier).currency;
-      const rewardAmount = data.verifierResponse?.coinReward || data.verifierResponse?.coinsCredited;
+      const rawReward = data.verifierResponse?.coinReward ?? data.verifierResponse?.coinsCredited;
+      const rewardAmount = Math.floor(Number(rawReward) || 0);
 
-      if (data.status === 'APPROVED' && rewardAmount && !paysCurrency) {
-        console.log(
-          `[EventService] ${act?.typeIdentifier} does not pay Rainbow Currency; ` +
-          `approving round ${submissionId} as a token only (client sent ${rewardAmount})`,
-        );
-      }
-
-      if (data.status === 'APPROVED' && rewardAmount && paysCurrency) {
-        // Fetch participant details
+      if (data.status === 'APPROVED' && rewardAmount > 0) {
         const [participant] = await tx.select().from(eventParticipations)
           .where(eq(eventParticipations.id, participationId));
 
@@ -916,40 +908,22 @@ export class EventService {
 
         const { transactions } = await import('../../wallet/schema/wallet.schema.js');
 
-        // How many Power Utility tokens this household may earn from this
-        // drive in total. The organiser sets it per event; 1 when unset, which
-        // is what every event created before this field existed gets.
-        const [ev] = await tx.select({ creationData: events.creationData })
-          .from(events).where(eq(events.id, participant.eventId));
-        const rawCap = (ev?.creationData as any)?.maxTokensPerProfile;
-        const cap = Number.isFinite(Number(rawCap)) && Number(rawCap) > 0 ? Number(rawCap) : 1;
+        // NOT CAPPED BY maxTokensPerProfile.
+        //
+        // That field is a number of TREES. It used to clamp the currency grant,
+        // so a Green Olympiad event with the default ceiling of 1 turned a
+        // 10000 payment into 1 -- silently, with the real figure left behind in
+        // metadata.coinReward. That happened to a real registration in this
+        // database: amount=1 against coinReward=10000.
+        //
+        // Trees are capped where trees are counted, not here. Nothing may
+        // clamp a sum of money using a count of plants.
+        const grantedAmount = rewardAmount;
 
-        // What this participation has already been granted. Summed rather than
-        // counted: the cap is a number of tokens, not a number of approvals.
-        const priorRows = await tx.select({ amount: transactions.amount })
-          .from(transactions)
-          .where(and(
-            eq(transactions.accountId, participant.accountId),
-            eq(transactions.referenceType, 'ACTIVITY_REWARD'),
-            sql`${transactions.metadata}->>'participationId' = ${participationId}`,
-          ));
-        const alreadyGranted = priorRows.reduce((n, r) => n + (r.amount ?? 0), 0);
-        const remaining = cap - alreadyGranted;
-
-        if (remaining <= 0) {
-          // Not an error. A reviewer approving a further round of a household
-          // that has reached its ceiling is doing something legitimate; it
-          // simply must not pay again. Failing here would block the review.
-          console.log(
-            `[EventService] ${participant.accountId} is at its ceiling for this drive ` +
-            `(${alreadyGranted}/${cap}); approving round ${submissionId} without granting`,
-          );
-          return updatedThread;
-        }
-
-        // Clamped, so the last grant tops the household up to the ceiling
-        // rather than overshooting it.
-        const grantedAmount = Math.min(rewardAmount, remaining);
+        console.log(
+          `[EventService] ${act?.typeIdentifier}: admin ${adminId ?? 'unknown'} granting ` +
+          `${grantedAmount} Rainbow Currency to ${participant.accountId} on round ${submissionId}`,
+        );
 
         try {
           await tx.insert(transactions).values({
@@ -959,12 +933,11 @@ export class EventService {
             amount: grantedAmount,
             type: 'CREDIT',
             status: 'PENDING',
-            // Keyed on the PARTICIPATION, not the round. transactions has a
-            // unique index on (reference_id, reference_type), so this is what
-            // enforces one token per profile per activity: a participation is
-            // already unique per (event, account), so approving a second,
-            // third or tenth round cannot mint again. Keying on the round --
-            // as this did -- paid out once per approved round.
+            // Keyed on the ROUND. transactions has a unique index on
+            // (reference_id, reference_type), so re-approving the same round
+            // cannot pay twice -- while a later round of the same participation
+            // still can, which is what an officer crediting each approval on
+            // its own merits needs.
             referenceId: submissionId,
             referenceType: 'ACTIVITY_REWARD',
             metadata: { ...data.verifierResponse, participationId, grantedAmount }
@@ -978,7 +951,7 @@ export class EventService {
             console.warn(`[EventService] No wallet found for user ${participant.userId}, reward remains PENDING.`);
           } else {
             const { blockchainService } = await import('../../wallet/services/blockchain.service.js');
-            console.log(`[EventService] Triggering mint for ${wallet.address} - Amount: ${grantedAmount} (cap ${cap}, already ${alreadyGranted})`);
+            console.log(`[EventService] Triggering mint for ${wallet.address} - Amount: ${grantedAmount}`);
             
             // Mint the coins on the blockchain
             const txHash = await blockchainService.mintEcoCoin(wallet.address, grantedAmount);

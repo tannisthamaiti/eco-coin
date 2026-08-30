@@ -9,6 +9,7 @@ import { TreePlantationVersion0_1, reviewReasonsFor, REVIEW_REASON_LABELS, getRe
 import { useAdminSubmissions, useReviewActivityRound } from '../../../../../hooks/useEvents';
 import { renderActivityRewardForm } from '../../../../../components/activities/FormRegistry';
 import { DuplicateNotice } from '../../../../../components/DuplicateNotice';
+import { CurrencyGrantField } from '../../../../../components/activities/CurrencyGrantField';
 import { CURRENCY_NAME, formatCurrency } from '../../../../../constants/currency';
 
 export default function AdminReviewThreadScreen() {
@@ -52,6 +53,8 @@ export default function AdminReviewThreadScreen() {
   const [rejectReason, setRejectReason] = React.useState<ReviewReason | null>(null);
   const [rejectNote, setRejectNote] = React.useState('');
   const [quantities, setQuantities] = React.useState<Record<string, number>>({});
+  // Kept as a string so an empty box stays empty rather than showing 0.
+  const [grantAmount, setGrantAmount] = React.useState('');
 
   // Whether approving here pays Rainbow Currency at all. A tree earns a token,
   // which IS the round being approved -- so there is no amount to choose, and
@@ -59,20 +62,14 @@ export default function AdminReviewThreadScreen() {
   // something that has none.
   const paysCurrency = getRewardModel(typeIdentifier).currency;
 
-  const handleReview = (submissionId: string, status: 'APPROVED' | 'REJECTED') => {
-    if (status === 'APPROVED' && paysCurrency && !hasApprovedSubmission) {
-      const submission = history.find((s: any) => s.id === submissionId);
-      setActiveSubmissionId(submissionId);
-      setActivePhotoUrl(submission?.data?.photoUrl || null);
-      
-      const initialQuantities: Record<string, number> = {};
-      rewardKeys.forEach(k => initialQuantities[k] = 0);
-      setQuantities(initialQuantities);
-      
-      setRewardModalVisible(true);
-      return;
-    }
+  // What this activity suggests crediting. A tree suggests nothing -- money on
+  // top of the token is a deliberate act. An olympiad suggests the event's
+  // configured figure, because currency is the whole reward there.
+  const suggestedGrant = paysCurrency
+    ? Number(eventRewards[rewardKeys[0] ?? 'registration']) || 0
+    : 0;
 
+  const handleReview = (submissionId: string, status: 'APPROVED' | 'REJECTED') => {
     if (status === 'REJECTED') {
       // Ask before refusing, not after.
       setRejectId(submissionId);
@@ -81,33 +78,20 @@ export default function AdminReviewThreadScreen() {
       return;
     }
 
-    // Approving a tree: says what it actually does. "Mark as APPROVED" told an
-    // officer the status and not the consequence, and the consequence -- a
-    // token this household then has to keep alive with photographs -- is the
-    // part worth confirming.
-    const isTreeApproval = status === 'APPROVED' && !paysCurrency;
-    Alert.alert(
-      isTreeApproval ? 'Approve this tree' : `Confirm ${status}`,
-      isTreeApproval
-        ? `This accepts the photo and keeps the tree's token active. It pays no ${CURRENCY_NAME}.`
-        : `Are you sure you want to mark this round as ${status}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: isTreeApproval ? 'Approve' : 'Confirm',
-          onPress: () => {
-            reviewRound({
-              threadId,
-              submissionId,
-              data: {
-                status,
-                verifierResponse: { note: `Admin reviewed and marked as ${status}` }
-              }
-            });
-          }
-        }
-      ]
-    );
+    // EVERY approval goes through the same sheet now, for both activities.
+    // The officer may credit Rainbow Currency on any of them -- the activity
+    // only decides what is suggested. Sending them down different paths is how
+    // a tree ended up with no way to award anything at all.
+    const submission = history.find((s: any) => s.id === submissionId);
+    setActiveSubmissionId(submissionId);
+    setActivePhotoUrl(submission?.data?.photoUrl || null);
+    setGrantAmount(suggestedGrant > 0 ? String(suggestedGrant) : '');
+
+    const initialQuantities: Record<string, number> = {};
+    rewardKeys.forEach(k => (initialQuantities[k] = 0));
+    setQuantities(initialQuantities);
+
+    setRewardModalVisible(true);
   };
 
   const submitRejection = () => {
@@ -128,20 +112,23 @@ export default function AdminReviewThreadScreen() {
   const handleCreditCoins = () => {
     if (!activeSubmissionId) return;
 
-    let totalCoins = 0;
-    rewardKeys.forEach(k => {
-      totalCoins += (quantities[k] || 0) * (eventRewards[k] || 0);
-    });
+    // The amount the officer actually typed. It is no longer derived from
+    // species quantities: a tree earns a token whatever species it is, and
+    // multiplying a count of plants by a price is what produced currency for
+    // trees in the first place.
+    const totalCoins = Math.floor(Number(grantAmount) || 0);
 
     reviewRound({
       threadId,
       submissionId: activeSubmissionId,
       data: {
         status: 'APPROVED',
-        verifierResponse: { 
-          note: `Admin approved first round and credited ${formatCurrency(totalCoins)}.`,
+        verifierResponse: {
+          note: totalCoins > 0
+            ? `Approved and credited ${formatCurrency(totalCoins)}.`
+            : `Approved. No ${CURRENCY_NAME} credited.`,
           coinReward: totalCoins,
-          breakdown: quantities
+          breakdown: quantities,
         }
       }
     }, {
@@ -352,7 +339,9 @@ export default function AdminReviewThreadScreen() {
       <Modal visible={rewardModalVisible} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={styles.modalContainer}>
           <View style={styles.modalHeader}>
-            <Text variant="heading" color="text">Credit {CURRENCY_NAME}</Text>
+            <Text variant="heading" color="text">
+              {paysCurrency ? 'Approve registration' : 'Approve tree'}
+            </Text>
             <TouchableOpacity onPress={() => setRewardModalVisible(false)}>
               <Ionicons name="close" size={24} color={colors.text} />
             </TouchableOpacity>
@@ -369,6 +358,27 @@ export default function AdminReviewThreadScreen() {
               // against a screenshot, for instance.
               submissionData: history.find((s: any) => s.id === activeSubmissionId)?.data,
             })}
+
+            {/* What the token side of this approval does, for a tree. Stated
+                because the currency box below is optional and an officer needs
+                to know what happens if they leave it empty -- which is not
+                "nothing". */}
+            {!paysCurrency && (
+              <View style={styles.tokenNote}>
+                <Ionicons name="leaf" size={18} color="#166534" />
+                <Text variant="small" color="textSecondary" style={{ flex: 1 }}>
+                  Approving keeps this tree's token active. That happens whether or not you
+                  credit {CURRENCY_NAME} below.
+                </Text>
+              </View>
+            )}
+
+            <CurrencyGrantField
+              value={grantAmount}
+              onChange={setGrantAmount}
+              suggested={suggestedGrant}
+              isPrimaryReward={paysCurrency}
+            />
           </ScrollView>
           <View style={styles.modalFooter}>
             <TouchableOpacity 
@@ -380,7 +390,9 @@ export default function AdminReviewThreadScreen() {
                 <ActivityIndicator color={colors.white} />
               ) : (
                 <Text variant="paragraph" color="white" style={{ fontWeight: '600' }}>
-                  Credit {formatCurrency(rewardKeys.reduce((acc, k) => acc + ((quantities[k] || 0) * (eventRewards[k] || 0)), 0))}
+                  {Math.floor(Number(grantAmount) || 0) > 0
+                    ? `Approve and credit ${formatCurrency(Math.floor(Number(grantAmount)))}`
+                    : 'Approve'}
                 </Text>
               )}
             </TouchableOpacity>
@@ -532,6 +544,7 @@ const styles = StyleSheet.create({
   approveBtn: { backgroundColor: '#F0FDF4', borderColor: '#16A34A' },
   rejectBtn: { backgroundColor: '#FEF2F2', borderColor: '#DC2626' },
   
+  tokenNote: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#DCFCE7', borderRadius: theme.borderRadius.lg, padding: theme.spacing.md, marginTop: theme.spacing.md },
   // Modal styles
   modalContainer: { flex: 1, backgroundColor: '#F8FAFC' },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: theme.spacing.xl, backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: colors.border },
