@@ -847,6 +847,12 @@ export class EventService {
       status: data.status,
       reason: data.reason ?? null,
       note: data.note ?? null,
+      // WHEN the decision was made, which is what the upkeep window now runs
+      // from. Dating a token's life from submittedAt charged the household for
+      // however long the officer's queue was: a photo uploaded at 17:16 and
+      // approved at 17:20 was already past a 10-minute deadline the moment it
+      // was accepted, so approving it did not revive the token.
+      reviewedAt: new Date().toISOString(),
       verifierResponse: data.verifierResponse
     };
 
