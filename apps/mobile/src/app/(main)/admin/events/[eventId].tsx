@@ -10,6 +10,8 @@ import { Button } from '../../../../components/Button';
 import { colors, theme } from '../../../../styles/theme';
 import { useEventDetail, useDeleteEvent, useUpdateEvent, useInfiniteAllEventSubmissions } from '../../../../hooks/useEvents';
 import { useActivities } from '../../../../hooks/useActivities';
+import { getRewardModel } from '@repo/shared';
+import { CURRENCY_NAME, formatCurrency } from '../../../../constants/currency';
 
 const ACTIVITY_BG_MAP: Record<string, any> = {
   'TREE_PLANTATION': require('../../../../../assets/expo.icon/Assets/tree_plantation_card_bg.png'),
@@ -47,6 +49,18 @@ export default function EventDetailScreen() {
   const schema = version?.creationSchema as any;
   const rewardsSchema = schema?.properties?.rewards;
   const eligibilitySchema = schema?.properties?.eligibility;
+
+  /**
+   * What this event actually gives, which is not the same for both activities.
+   *
+   * A tree earns a TOKEN and no money. This card was rendering
+   * creationData.rewards whatever the activity was, so a tree drive showed
+   * "oak 1, neem 1" -- figures with no unit, left over from when species set a
+   * price -- and the editor behind it offered Rainbow Currency amounts. It
+   * described the wrong thing in the wrong unit.
+   */
+  const rewardModel = getRewardModel((activity as any)?.typeIdentifier);
+  const maxTokens = Number(event?.creationData?.maxTokensPerProfile) || 1;
 
   const handleDelete = async () => {
     try {
@@ -395,32 +409,69 @@ export default function EventDetailScreen() {
           </View>
         </View>
 
-        {/* REWARDS CARD */}
-        <TouchableOpacity 
-          style={styles.sectionCard} 
-          activeOpacity={0.8}
-          onPress={() => rewardsSchema && setEditSection('rewards')}
+        {/* REWARDS CARD -- says what this activity gives, in its own unit. */}
+        <TouchableOpacity
+          style={styles.sectionCard}
+          activeOpacity={rewardModel.currency && rewardsSchema ? 0.8 : 1}
+          onPress={() => rewardModel.currency && rewardsSchema && setEditSection('rewards')}
         >
           <View style={styles.sectionCardHeader}>
             <View style={styles.iconCircle}>
-              <Ionicons name="trophy" size={20} color={colors.white} />
+              <Ionicons name={rewardModel.currency ? 'trophy' : 'leaf'} size={20} color={colors.white} />
             </View>
             <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text variant="cardHeading" color="primaryDark">Rewards Configuration</Text>
-              <Ionicons name="pencil" size={18} color={colors.primary} />
+              <Text variant="cardHeading" color="primaryDark">
+                {rewardModel.currency ? 'Rewards Configuration' : 'What participants earn'}
+              </Text>
+              {/* No pencil where there is nothing to edit. A pencil that does
+                  nothing reads as a broken screen. */}
+              {rewardModel.currency && rewardsSchema && (
+                <Ionicons name="pencil" size={18} color={colors.primary} />
+              )}
             </View>
           </View>
+
           <View style={styles.greyBox}>
-            {event.creationData?.rewards && Object.entries(event.creationData.rewards).map(([k, v], index) => (
-              <View key={k} style={[styles.filledFormRow, index > 0 && { borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: theme.spacing.sm, marginTop: theme.spacing.sm }]}>
-                <Text variant="paragraph" color="textSecondary" style={{ flexShrink: 1, marginRight: 16 }} numberOfLines={1} ellipsizeMode="tail">
-                  {rewardsSchema?.properties?.[k]?.title || k}
+            {rewardModel.tokens ? (
+              // TOKENS. Stated as a rule rather than a table of numbers,
+              // because there is only one number and it is always 1.
+              <>
+                <View style={styles.filledFormRow}>
+                  <Text variant="paragraph" color="textSecondary" style={{ flexShrink: 1, marginRight: 16 }}>
+                    Reward
+                  </Text>
+                  <Text variant="paragraph" color="text" style={{ fontWeight: '600', textAlign: 'right' }}>
+                    1 tree = 1 token
+                  </Text>
+                </View>
+                <View style={[styles.filledFormRow, { borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: theme.spacing.sm, marginTop: theme.spacing.sm }]}>
+                  <Text variant="paragraph" color="textSecondary" style={{ flexShrink: 1, marginRight: 16 }}>
+                    Maximum per household
+                  </Text>
+                  <Text variant="paragraph" color="text" style={{ fontWeight: '600', textAlign: 'right' }}>
+                    {maxTokens} {maxTokens === 1 ? 'tree' : 'trees'}
+                  </Text>
+                </View>
+                <Text variant="small" color="textSecondary" style={{ marginTop: theme.spacing.sm }}>
+                  Tokens are not {CURRENCY_NAME}. A token must be kept alive with photographs; it
+                  lapses without one and cannot be spent.
                 </Text>
-                <Text variant="paragraph" color="text" style={{ fontWeight: '600', flexShrink: 1, textAlign: 'right' }} numberOfLines={1} ellipsizeMode="tail">
-                  {Array.isArray(v) ? v.join(', ') : String(v ?? '')}
-                </Text>
-              </View>
-            ))}
+              </>
+            ) : (
+              // CURRENCY. Each amount labelled with its unit, so no figure on
+              // this screen is ever a bare number.
+              event.creationData?.rewards &&
+              Object.entries(event.creationData.rewards).map(([k, v], index) => (
+                <View key={k} style={[styles.filledFormRow, index > 0 && { borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: theme.spacing.sm, marginTop: theme.spacing.sm }]}>
+                  <Text variant="paragraph" color="textSecondary" style={{ flexShrink: 1, marginRight: 16 }} numberOfLines={2}>
+                    {rewardsSchema?.properties?.[k]?.title || k}
+                  </Text>
+                  <Text variant="paragraph" color="text" style={{ fontWeight: '600', flexShrink: 1, textAlign: 'right' }} numberOfLines={1} ellipsizeMode="tail">
+                    {Array.isArray(v) ? v.join(', ') : formatCurrency(String(v ?? ''))}
+                  </Text>
+                </View>
+              ))
+            )}
           </View>
         </TouchableOpacity>
 

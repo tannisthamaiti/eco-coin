@@ -5,6 +5,7 @@
   "dependencies": {
     "@ethersproject/shims": "^5.8.0",
     "@expo-google-fonts/nunito-sans": "^0.2.3",
+    "@expo/metro-runtime": "~57.0.14",
     "@expo/ui": "~57.0.11",
     "@expo/vector-icons": "^14.0.0",
     "@hookform/resolvers": "^5.9.1",
