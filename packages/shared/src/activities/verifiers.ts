@@ -11,9 +11,33 @@ export type SubmissionVerifierFn = (
   newSubmission: Record<string, any>
 ) => Promise<{ isValid: boolean; assignedStatus: 'APPROVED' | 'REJECTED' | 'PENDING'; message?: string; sanitizedData?: any }>;
 
+/**
+ * The eligibility rules, whichever shape they were stored in.
+ *
+ * Events in the wild hold these two ways, and nothing ever reconciled them:
+ *
+ *   nested   { eligibility: { minAge, maxAge, allowedDistricts } }
+ *   flat     { minAge, maxAge, allowedDistricts }
+ *
+ * The verifiers only understood the nested form. For a flat event `rules
+ * .eligibility` was undefined, so every check fell through to its default --
+ * age 0-999 and an empty district list -- and the event's restrictions WERE
+ * SILENTLY NOT ENFORCED. It failed open, and open is the direction that pays
+ * people who should not have been paid.
+ *
+ * Reading both is the fix rather than migrating one into the other, because an
+ * event saved in either shape by any older client must still be enforced.
+ */
+export function readEligibility(rules: Record<string, any> | null | undefined): Record<string, any> {
+  if (!rules || typeof rules !== 'object') return {};
+  const nested = (rules as any).eligibility;
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) return nested;
+  return rules;
+}
+
 const treePlantationV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
-  const eligibility = rules?.eligibility || {};
-  
+  const eligibility = readEligibility(rules);
+
   if (!data.pledge) {
     return { isValid: false, message: 'You must pledge to plant and nurture the trees.' };
   }
@@ -55,7 +79,7 @@ const treePlantationV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
 };
 
 const greenOlympiadV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
-  const eligibility = rules?.eligibility || {};
+  const eligibility = readEligibility(rules);
 
   if (!data.schoolName || !String(data.schoolName).trim()) {
     return { isValid: false, message: 'Please enter your school name.' };

@@ -48,21 +48,36 @@ export const EventDtoSchema = z.object({
  * data-entry slip to be tolerated: it silently closes a drive.
  */
 function checkCrossFieldRules(
-  data: { creationData?: Record<string, any> },
+  data: { creationData?: Record<string, any>; eligibilityRules?: Record<string, any> },
   ctx: z.RefinementCtx,
 ) {
-  const eligibility = data.creationData?.eligibility;
-  if (!eligibility) return;
+  // BOTH fields, and both shapes within them. This guard originally read only
+  // creationData.eligibility, and the events that actually exist keep their
+  // rules in eligibilityRules -- so it inspected an empty object and passed
+  // everything, which is how "ages 20 to 6" was saved in the first place. A
+  // validator looking in the wrong place is worse than none: it reports clean.
+  const candidates = [
+    data.creationData?.eligibility,
+    data.creationData,
+    data.eligibilityRules?.eligibility,
+    data.eligibilityRules,
+  ];
 
-  const { minAge, maxAge } = eligibility;
-  if (typeof minAge === 'number' && typeof maxAge === 'number' && minAge > maxAge) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['creationData', 'eligibility', 'maxAge'],
-      message:
-        `Maximum age (${maxAge}) cannot be below minimum age (${minAge}) -- ` +
-        `nobody would be able to join.`,
-    });
+  for (const [i, eligibility] of candidates.entries()) {
+    if (!eligibility || typeof eligibility !== 'object') continue;
+
+    const { minAge, maxAge } = eligibility as Record<string, any>;
+    if (typeof minAge === 'number' && typeof maxAge === 'number' && minAge > maxAge) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: i < 2 ? ['creationData', 'eligibility', 'maxAge']
+                    : ['eligibilityRules', 'eligibility', 'maxAge'],
+        message:
+          `Maximum age (${maxAge}) cannot be below minimum age (${minAge}) -- ` +
+          `nobody would be able to join.`,
+      });
+      return; // One complaint, not four, for the same mistake.
+    }
   }
 }
 
