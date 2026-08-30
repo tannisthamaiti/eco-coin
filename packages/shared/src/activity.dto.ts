@@ -34,6 +34,38 @@ export const EventDtoSchema = z.object({
   createdAt: z.string(),
 });
 
+/**
+ * Rules that must hold whatever the activity's own schema says.
+ *
+ * An event is created from a JSON Schema the organiser fills in, and JSON
+ * Schema can require a number but cannot say that one number must not exceed
+ * another. So `minAge: 20, maxAge: 6` saved cleanly, and then excluded every
+ * human being -- while telling each applicant that THEY were the wrong age.
+ * A rule nobody can satisfy is caught here, once, rather than by each person
+ * who fails it.
+ *
+ * Checked on the way in, because an event with an impossible rule is not a
+ * data-entry slip to be tolerated: it silently closes a drive.
+ */
+function checkCrossFieldRules(
+  data: { creationData?: Record<string, any> },
+  ctx: z.RefinementCtx,
+) {
+  const eligibility = data.creationData?.eligibility;
+  if (!eligibility) return;
+
+  const { minAge, maxAge } = eligibility;
+  if (typeof minAge === 'number' && typeof maxAge === 'number' && minAge > maxAge) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['creationData', 'eligibility', 'maxAge'],
+      message:
+        `Maximum age (${maxAge}) cannot be below minimum age (${minAge}) -- ` +
+        `nobody would be able to join.`,
+    });
+  }
+}
+
 export const CreateEventDtoSchema = z.object({
   activityVersionId: z.string().uuid(),
   title: z.string().min(1, "Title is required"),
@@ -42,9 +74,22 @@ export const CreateEventDtoSchema = z.object({
   eligibilityRules: z.record(z.any()),
   startDate: z.string().optional(),
   endDate: z.string().nullable().optional(),
-});
+}).superRefine(checkCrossFieldRules);
 
-export const UpdateEventDtoSchema = CreateEventDtoSchema.partial();
+// .partial() is not available on a refined schema, so the shape is partialled
+// first and the same rules re-applied -- an edit must not be a way round them.
+export const UpdateEventDtoSchema = z
+  .object({
+    activityVersionId: z.string().uuid(),
+    title: z.string().min(1, "Title is required"),
+    description: z.string().min(1, "Description is required"),
+    creationData: z.record(z.any()),
+    eligibilityRules: z.record(z.any()),
+    startDate: z.string().optional(),
+    endDate: z.string().nullable().optional(),
+  })
+  .partial()
+  .superRefine(checkCrossFieldRules);
 
 export const EventResponseSchema = z.object({
   success: z.boolean(),

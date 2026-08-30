@@ -82,6 +82,11 @@ export const GreenOlympiadVersion0_1 = {
         description: 'Where students register before uploading their proof.',
         default: 'https://terigreenolympiad.com/login',
       },
+      // NO AGE RULE. A teacher registers on behalf of their school, so the
+      // person filling this in is not the person the olympiad is for -- an age
+      // check would be applied to the wrong human being. Asking a teacher for
+      // their age to decide whether their pupils may enter is both meaningless
+      // and, since it gates a benefit, discriminatory.
       eligibility: {
         type: 'object',
         title: 'Eligibility Rules',
@@ -95,23 +100,26 @@ export const GreenOlympiadVersion0_1 = {
             minItems: 1,
             meta: { requiresDistricts: true },
           },
-          // A school olympiad, so the ages are a child's. The tree drive's
-          // 18-100 default would exclude every intended participant.
-          minAge: { type: 'number', title: 'Minimum Age', default: 8, minimum: 1 },
-          maxAge: { type: 'number', title: 'Maximum Age', default: 19, minimum: 1 },
         },
       },
     },
   },
 
-  /** What the student fills in to join. */
+  /**
+   * What the TEACHER fills in to register their school.
+   *
+   * No age field: the registering teacher is not a participant, and their age
+   * decides nothing. It was here because this schema started as a copy of the
+   * tree drive's, where the person filling the form is the person doing the
+   * activity. That assumption does not hold for a school.
+   */
   participationSchema: {
     type: 'object',
-    required: ['district', 'age', 'schoolName', 'studentClass'],
+    required: ['district', 'schoolName', 'teacherName'],
     properties: {
       district: {
         type: 'string',
-        title: 'Your District',
+        title: 'District',
         description: 'Which district is your school in?',
       },
       schoolName: {
@@ -119,12 +127,16 @@ export const GreenOlympiadVersion0_1 = {
         title: 'School Name',
         description: 'The full name of your school.',
       },
+      teacherName: {
+        type: 'string',
+        title: 'Teacher in charge',
+        description: 'Who is registering on behalf of the school?',
+      },
       studentClass: {
         type: 'string',
-        title: 'Class',
-        description: 'Which class are you in?',
+        title: 'Classes taking part',
+        description: 'Which classes are entering? Optional.',
       },
-      age: { type: 'number', title: 'Your Age', minimum: 1 },
     },
   },
 

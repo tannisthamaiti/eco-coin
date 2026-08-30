@@ -20,7 +20,22 @@ const treePlantationV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
   
   const minAge = eligibility.minAge ?? 0;
   const maxAge = eligibility.maxAge ?? 999;
-  
+
+  // An inverted range excludes every human being, so the fault is the event's,
+  // not the applicant's. Saying "your age must be between 20 and 6" tells
+  // someone they are the wrong age for a rule no age can satisfy, and sends
+  // them off to re-check a birth date that was never the problem. Not silently
+  // swapped: guessing which number the organiser meant would let a wrong rule
+  // quietly govern who gets paid.
+  if (minAge > maxAge) {
+    return {
+      isValid: false,
+      message:
+        `This event's age rule is set up wrongly (${minAge} to ${maxAge}), so nobody can join. ` +
+        `Please ask the organiser to correct it.`,
+    };
+  }
+
   if (data.age < minAge || data.age > maxAge) {
     return { isValid: false, message: `Your age must be between ${minAge} and ${maxAge}.` };
   }
@@ -45,12 +60,14 @@ const greenOlympiadV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
   if (!data.schoolName || !String(data.schoolName).trim()) {
     return { isValid: false, message: 'Please enter your school name.' };
   }
-
-  const minAge = eligibility.minAge ?? 0;
-  const maxAge = eligibility.maxAge ?? 999;
-  if (data.age < minAge || data.age > maxAge) {
-    return { isValid: false, message: `This olympiad is for ages ${minAge} to ${maxAge}.` };
+  if (!data.teacherName || !String(data.teacherName).trim()) {
+    return { isValid: false, message: 'Please enter the name of the teacher registering.' };
   }
+
+  // No age check, deliberately. A teacher registers on behalf of the school,
+  // so an age rule here would be applied to the wrong person -- and events
+  // created before this was removed still carry minAge/maxAge in their stored
+  // eligibility, which must now be ignored rather than enforced.
 
   const allowedDistricts: string[] = eligibility.allowedDistricts || [];
   if (allowedDistricts.length > 0 && data.district) {
