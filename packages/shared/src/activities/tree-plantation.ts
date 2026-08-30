@@ -13,31 +13,27 @@ export const TreePlantationVersion0_1 = {
   // What the Admin fills out when creating this specific event.
   creationSchema: {
     type: "object",
-    required: ["rewards", "eligibility"],
+    required: ["eligibility"],
     properties: {
-      // How much a single household may earn from this drive in total. Set by
+      // How many TOKENS a single household may earn from this drive. Set by
       // the organiser per event rather than fixed in code: a one-tree pilot and
       // a plant-your-whole-plot campaign are the same activity with different
-      // ceilings. Enforced when the reward is granted, not merely displayed.
+      // ceilings. Enforced when the token is granted, not merely displayed.
       maxTokensPerProfile: {
         type: "number",
-        title: "Maximum tokens per household",
-        description: "Total Power Utility tokens one household can earn from this drive.",
+        title: "Maximum trees per household",
+        description: "One tree earns one token. This is the most a household can hold from this drive.",
         default: 1,
         minimum: 1
       },
-      rewards: {
-        type: "object",
-        title: "Token Rewards per Tree Type",
-        required: ["neem", "banyan", "peepal", "mango", "oak"],
-        properties: {
-          neem: { type: "number", title: "Reward for Neem Tree (Rainbow Currency)", default: 10, minimum: 0 },
-          banyan: { type: "number", title: "Reward for Banyan Tree (Rainbow Currency)", default: 15, minimum: 0 },
-          peepal: { type: "number", title: "Reward for Peepal Tree (Rainbow Currency)", default: 15, minimum: 0 },
-          mango: { type: "number", title: "Reward for Mango Tree (Rainbow Currency)", default: 12, minimum: 0 },
-          oak: { type: "number", title: "Reward for Oak Tree (Rainbow Currency)", default: 20, minimum: 0 }
-        }
-      },
+      // NO CURRENCY AMOUNTS. A tree earns a token, not money -- see
+      // reward-model.ts. The per-species figures that used to live here (neem
+      // 10, oak 20) credited Rainbow Currency on approval, so two trees showed
+      // as "2 Active" under My trees AND "2 Rainbow Currency" in the balance:
+      // the same two facts counted twice, in units that mean different things.
+      //
+      // Species is still recorded on the submission; it just does not set a
+      // price, because there is no price. A neem and an oak are one token each.
       eligibility: {
         type: "object",
         title: "Eligibility Rules",

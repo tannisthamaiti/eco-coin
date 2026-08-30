@@ -5,7 +5,7 @@ import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../../../../../components/Text';
 import { colors, theme } from '../../../../../styles/theme';
-import { TreePlantationVersion0_1, reviewReasonsFor, REVIEW_REASON_LABELS, type ReviewReason } from '@repo/shared';
+import { TreePlantationVersion0_1, reviewReasonsFor, REVIEW_REASON_LABELS, getRewardModel, type ReviewReason } from '@repo/shared';
 import { useAdminSubmissions, useReviewActivityRound } from '../../../../../hooks/useEvents';
 import { renderActivityRewardForm } from '../../../../../components/activities/FormRegistry';
 import { DuplicateNotice } from '../../../../../components/DuplicateNotice';
@@ -53,8 +53,14 @@ export default function AdminReviewThreadScreen() {
   const [rejectNote, setRejectNote] = React.useState('');
   const [quantities, setQuantities] = React.useState<Record<string, number>>({});
 
+  // Whether approving here pays Rainbow Currency at all. A tree earns a token,
+  // which IS the round being approved -- so there is no amount to choose, and
+  // showing a reward form with quantities invited an officer to set a price on
+  // something that has none.
+  const paysCurrency = getRewardModel(typeIdentifier).currency;
+
   const handleReview = (submissionId: string, status: 'APPROVED' | 'REJECTED') => {
-    if (status === 'APPROVED' && !hasApprovedSubmission) {
+    if (status === 'APPROVED' && paysCurrency && !hasApprovedSubmission) {
       const submission = history.find((s: any) => s.id === submissionId);
       setActiveSubmissionId(submissionId);
       setActivePhotoUrl(submission?.data?.photoUrl || null);
@@ -75,13 +81,20 @@ export default function AdminReviewThreadScreen() {
       return;
     }
 
+    // Approving a tree: says what it actually does. "Mark as APPROVED" told an
+    // officer the status and not the consequence, and the consequence -- a
+    // token this household then has to keep alive with photographs -- is the
+    // part worth confirming.
+    const isTreeApproval = status === 'APPROVED' && !paysCurrency;
     Alert.alert(
-      `Confirm ${status}`,
-      `Are you sure you want to mark this round as ${status}?`,
+      isTreeApproval ? 'Approve this tree' : `Confirm ${status}`,
+      isTreeApproval
+        ? `This accepts the photo and keeps the tree's token active. It pays no ${CURRENCY_NAME}.`
+        : `Are you sure you want to mark this round as ${status}?`,
       [
         { text: 'Cancel', style: 'cancel' },
-        { 
-          text: 'Confirm', 
+        {
+          text: isTreeApproval ? 'Approve' : 'Confirm',
           onPress: () => {
             reviewRound({
               threadId,

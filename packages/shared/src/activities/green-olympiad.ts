@@ -22,11 +22,11 @@
  *   confirmation screenshot forwarded between classmates is the obvious fraud,
  *   and it is exactly what a perceptual hash catches.
  *
- * REWARD SCALE, worth stating plainly: 100000 is four orders of magnitude above
- * a tree (10-20). Whether the two should share one currency at all is a policy
- * question for the scheme's owners, not a technical one -- but as written, one
- * registration is worth more than five thousand trees. The value is an event
- * field with this default, so an organiser can set it per olympiad.
+ *   CURRENCY, NOT TOKENS. This pays 10000 Rainbow Currency and creates no
+ *   token. A tree earns a token -- an entitlement that must be kept alive -- and
+ *   earns no currency at all. The two are different things and are no longer
+ *   comparable: asking whether a registration is "worth more than" a tree is
+ *   asking how many kilometres are in an hour. See reward-model.ts.
  */
 
 export const GreenOlympiadActivityType = {
@@ -71,7 +71,7 @@ export const GreenOlympiadVersion0_1 = {
             type: 'number',
             title: 'Reward for proof of registration (Rainbow Currency)',
             description: 'Paid once, after an officer accepts the registration proof.',
-            default: 100000,
+            default: 10000,
             minimum: 0,
           },
         },

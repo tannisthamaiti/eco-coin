@@ -6,7 +6,7 @@ import { eq, and, gt, or, isNull, ilike, desc, count, gte, lte, sql } from "driz
 import { ApiError } from "../../../utils/api-response.js";
 import { CreateEventDto, UpdateEventDto, EventSearchQueryDto, CreateEventParticipationDto, verifyParticipation, verifySubmission, CreateSubmissionThreadDto, CreateSubmissionRoundDto, UpdateSubmissionRoundDto, ReviewSubmissionDto } from "@repo/shared";
 import crypto from "crypto";
-import { getDuplicatePolicy } from "@repo/shared";
+import { getDuplicatePolicy, getRewardModel } from "@repo/shared";
 import { recordSubmissionPhoto } from "./photo-hash.service.js";
 
 /**
@@ -879,8 +879,35 @@ export class EventService {
         console.warn('[EventService] could not record review on submission_photos:', e?.message),
       );
 
+      // WHICH ACTIVITY THIS IS decides whether approving pays money at all.
+      //
+      // Tree plantation pays none: one tree earns one TOKEN, and the token is
+      // the event_submissions row itself. Crediting currency as well counted
+      // the same two trees twice -- "2 Active" under My trees and "2 Rainbow
+      // Currency" in the balance -- in units that mean different things.
+      //
+      // Read from the activity rather than from whether the client sent an
+      // amount: a client that posts coinReward for a tree must not be able to
+      // mint currency by saying so.
+      const [act] = await tx
+        .select({ typeIdentifier: activityTypes.typeIdentifier })
+        .from(eventParticipations)
+        .innerJoin(events, eq(eventParticipations.eventId, events.id))
+        .innerJoin(activityVersions, eq(events.activityVersionId, activityVersions.id))
+        .innerJoin(activityTypes, eq(activityVersions.activityTypeId, activityTypes.id))
+        .where(eq(eventParticipations.id, participationId));
+
+      const paysCurrency = getRewardModel(act?.typeIdentifier).currency;
       const rewardAmount = data.verifierResponse?.coinReward || data.verifierResponse?.coinsCredited;
-      if (data.status === 'APPROVED' && rewardAmount) {
+
+      if (data.status === 'APPROVED' && rewardAmount && !paysCurrency) {
+        console.log(
+          `[EventService] ${act?.typeIdentifier} does not pay Rainbow Currency; ` +
+          `approving round ${submissionId} as a token only (client sent ${rewardAmount})`,
+        );
+      }
+
+      if (data.status === 'APPROVED' && rewardAmount && paysCurrency) {
         // Fetch participant details
         const [participant] = await tx.select().from(eventParticipations)
           .where(eq(eventParticipations.id, participationId));
