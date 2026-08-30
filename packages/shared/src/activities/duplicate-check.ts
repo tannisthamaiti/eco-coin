@@ -56,6 +56,19 @@ export type DuplicateCheckPolicy = {
 /** Keyed by `${typeIdentifier}_${version}`, exactly like the verifier maps. */
 const duplicatePolicies: Record<string, DuplicateCheckPolicy> = {
   TREE_PLANTATION_0_1: { maxHashBits: 5, maxMetres: 25 },
+
+  // Green Olympiad: hash yes, proximity no.
+  //
+  // The fraud here is one confirmation screenshot forwarded around a classroom,
+  // which is exactly what a perceptual hash catches -- and a screenshot re-saved
+  // by a messaging app is a near-identical image, so the same tight cutoff
+  // applies.
+  //
+  // maxMetres is 0 because a website registration has no location: submissions
+  // carry no coordinates, and a proximity rule over a whole school would flag
+  // every honest classmate. Zero disables the geographic half rather than
+  // leaving a number that quietly means "anywhere".
+  GREEN_OLYMPIAD_0_1: { maxHashBits: 5, maxMetres: 0 },
 };
 
 /**

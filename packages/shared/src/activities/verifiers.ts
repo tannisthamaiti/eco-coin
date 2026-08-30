@@ -39,9 +39,41 @@ const treePlantationV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
   return { isValid: true };
 };
 
+const greenOlympiadV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
+  const eligibility = rules?.eligibility || {};
+
+  if (!data.schoolName || !String(data.schoolName).trim()) {
+    return { isValid: false, message: 'Please enter your school name.' };
+  }
+
+  const minAge = eligibility.minAge ?? 0;
+  const maxAge = eligibility.maxAge ?? 999;
+  if (data.age < minAge || data.age > maxAge) {
+    return { isValid: false, message: `This olympiad is for ages ${minAge} to ${maxAge}.` };
+  }
+
+  const allowedDistricts: string[] = eligibility.allowedDistricts || [];
+  if (allowedDistricts.length > 0 && data.district) {
+    const districtMatch = allowedDistricts.some(
+      (d) => d.toLowerCase().trim() === String(data.district).toLowerCase().trim(),
+    );
+    if (!districtMatch) {
+      return {
+        isValid: false,
+        message: `Schools may take part from: ${allowedDistricts.join(', ')}.`,
+      };
+    }
+  }
+
+  // No pledge check: the tree drive asks for a promise about future upkeep,
+  // and there is nothing here to keep up.
+  return { isValid: true };
+};
+
 // Map of TypeIdentifier_Version -> VerifierFunction
 const verifiersMap: Record<string, ParticipationVerifierFn> = {
   'TREE_PLANTATION_0.1': treePlantationV0_1Verifier,
+  'GREEN_OLYMPIAD_0.1': greenOlympiadV0_1Verifier,
 };
 
 export const verifyParticipation = (
@@ -91,8 +123,37 @@ const treePlantationV0_1SubmissionVerifier: SubmissionVerifierFn = async (partic
   };
 };
 
+const greenOlympiadV0_1SubmissionVerifier: SubmissionVerifierFn = async (
+  _participationData,
+  _existingHistory,
+  newSubmission,
+) => {
+  if (!newSubmission.photoUrl) {
+    return {
+      isValid: false,
+      assignedStatus: 'REJECTED',
+      message: 'Please upload your registration confirmation.',
+    };
+  }
+
+  // No coordinates required -- and none accepted, so a client that sends them
+  // anyway does not get them stored.
+  const sanitizedData = {
+    photoUrl: newSubmission.photoUrl,
+    registrationId: newSubmission.registrationId || '',
+  };
+
+  return {
+    isValid: true,
+    assignedStatus: 'PENDING',
+    message: 'Registration proof received and is pending verification.',
+    sanitizedData,
+  };
+};
+
 const submissionVerifiersMap: Record<string, SubmissionVerifierFn> = {
   'TREE_PLANTATION_0.1': treePlantationV0_1SubmissionVerifier,
+  'GREEN_OLYMPIAD_0.1': greenOlympiadV0_1SubmissionVerifier,
 };
 
 export const verifySubmission = async (

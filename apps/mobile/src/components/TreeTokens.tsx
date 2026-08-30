@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Text } from './Text';
 import { colors, theme } from '../styles/theme';
 import { useMyTokens } from '../hooks/useEvents';
-import { formatDeadline } from '../utils/deadline';
+import { formatDeadline, parseServerDate } from '../utils/deadline';
 import type { TreeToken } from '../api/event.api';
 
 /**
@@ -71,87 +71,74 @@ export function TreeTokens() {
     );
   }
 
-  // Batches are participations: t1x came from the first drive joined, t2x the
-  // next. Grouping by it is what makes the codes legible.
-  const batches = [...new Set(tokens.map((t) => t.batch_no))].sort((a, b) => a - b);
+  const active = summary.ACTIVE ?? 0;
+  const pending = summary.PENDING ?? 0;
+  const lapsed = summary.LAPSED ?? 0;
+  const dead = summary.DEAD ?? 0;
+  const inactive = lapsed + dead;
+
+  // The soonest deadline across every active token: with counts instead of
+  // rows, this is the only thing left that tells a household WHEN to act.
+  const nextDue = tokens
+    .filter((t) => t.state === 'ACTIVE' && t.expires_at)
+    .map((t) => t.expires_at as string)
+    .sort((a, b) => parseServerDate(a) - parseServerDate(b))[0];
 
   return (
     <View>
-      <View style={styles.summary}>
-        {(['ACTIVE', 'LAPSED', 'PENDING', 'DEAD'] as const)
-          .filter((k) => summary[k])
-          .map((k) => (
-            <View key={k} style={[styles.pill, { backgroundColor: STATE[k].bg }]}>
-              <Ionicons name={STATE[k].icon} size={13} color={STATE[k].colour} />
-              <Text variant="small" style={[styles.pillText, { color: STATE[k].colour }]}>
-                {summary[k]} {STATE[k].label.toLowerCase()}
-              </Text>
-            </View>
-          ))}
+      <View style={styles.counts}>
+        <Count n={active} label="Active" state="ACTIVE" />
+        <Count n={inactive} label="Inactive" state="LAPSED" />
+        <Count n={pending} label="Pending" state="PENDING" />
       </View>
 
-      {batches.map((batch) => {
-        const inBatch = tokens.filter((t) => t.batch_no === batch);
-        return (
-          <View key={batch} style={{ marginBottom: theme.spacing.md }}>
-            <Text variant="small" color="textSecondary" style={styles.batchLabel}>
-              {inBatch[0]?.event_title ?? `Drive ${batch}`}
-            </Text>
+      {/* Inactive is two very different situations and the split has to survive
+          the summary: a lapsed tree comes back the moment a photo is approved,
+          a dead one never does. A household shown one number would not know
+          whether going out with a camera is worth anything. */}
+      {inactive > 0 && (
+        <Text variant="small" color="textSecondary" style={styles.note}>
+          {lapsed > 0 && `${lapsed} can come back with a new photo`}
+          {lapsed > 0 && dead > 0 && ' · '}
+          {dead > 0 && `${dead} recorded dead`}
+        </Text>
+      )}
 
-            {inBatch.map((t) => {
-              const s = STATE[t.state] ?? STATE.PENDING;
-              return (
-                <View key={t.token_code} style={styles.row}>
-                  <View style={[styles.code, { backgroundColor: s.bg }]}>
-                    <Text variant="small" style={[styles.codeText, { color: s.colour }]}>
-                      {t.token_code}
-                    </Text>
-                  </View>
+      {active > 0 && nextDue && (
+        <Text variant="small" color="textSecondary" style={styles.note}>
+          Next photo due {formatDeadline(nextDue)}
+        </Text>
+      )}
 
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <View style={styles.stateRow}>
-                      <Ionicons name={s.icon} size={14} color={s.colour} />
-                      <Text variant="small" style={{ color: s.colour, fontWeight: '700', marginLeft: 4 }}>
-                        {s.label}
-                      </Text>
-                    </View>
-                    <Text variant="small" color="textSecondary" style={{ fontSize: 11 }}>
-                      {s.hint}
-                    </Text>
-                    {/* When it lapses matters more than when it was proved --
-                        it is the date the household can still act before. */}
-                    {t.state === 'ACTIVE' && t.expires_at && (
-                      <Text variant="small" color="textSecondary" style={{ fontSize: 10, marginTop: 1 }}>
-                        Next photo due {formatDeadline(t.expires_at)}
-                      </Text>
-                    )}
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        );
-      })}
+      {pending > 0 && (
+        <Text variant="small" color="textSecondary" style={styles.note}>
+          {pending === 1 ? '1 tree is' : `${pending} trees are`} waiting to be checked
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function Count({ n, label, state }: { n: number; label: string; state: TreeToken['state'] }) {
+  const s = STATE[state];
+  return (
+    <View style={[styles.countBox, { backgroundColor: s.bg }]}>
+      <Text variant="heading" style={[styles.countNumber, { color: s.colour }]}>{n}</Text>
+      <Text variant="small" style={[styles.countLabel, { color: s.colour }]}>{label}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   centre: { alignItems: 'center', paddingVertical: theme.spacing.lg },
-  summary: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: theme.spacing.md },
-  pill: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 9, paddingVertical: 4, borderRadius: 12,
+  counts: { flexDirection: 'row', gap: 10 },
+  countBox: {
+    flex: 1,
+    borderRadius: theme.borderRadius.lg,
+    paddingVertical: 14,
+    alignItems: 'center',
   },
-  pillText: { fontSize: 11, fontWeight: '700' },
-  batchLabel: { fontSize: 11, fontWeight: '700', marginBottom: 6, textTransform: 'uppercase' },
-  row: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: colors.white, borderRadius: theme.borderRadius.md,
-    borderWidth: 1, borderColor: colors.border,
-    padding: 10, marginBottom: 6,
-  },
-  code: { width: 44, height: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  codeText: { fontSize: 14, fontWeight: '800' },
-  stateRow: { flexDirection: 'row', alignItems: 'center' },
+  countNumber: { fontSize: 30, fontWeight: '800', lineHeight: 36 },
+  countLabel: { fontSize: 12, fontWeight: '700', marginTop: 2 },
+  note: { fontSize: 12, marginTop: 10 },
 });

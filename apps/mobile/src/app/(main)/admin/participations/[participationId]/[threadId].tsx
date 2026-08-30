@@ -350,7 +350,11 @@ export default function AdminReviewThreadScreen() {
               rewardKeys,
               eventRewards,
               quantities,
-              setQuantities
+              setQuantities,
+              // The round being reviewed, so an activity's form can show the
+              // evidence it actually needs -- a registration number to check
+              // against a screenshot, for instance.
+              submissionData: history.find((s: any) => s.id === activeSubmissionId)?.data,
             })}
           </ScrollView>
           <View style={styles.modalFooter}>
