@@ -6,7 +6,7 @@ import { eq, and, gt, or, isNull, ilike, desc, count, gte, lte, sql } from "driz
 import { ApiError } from "../../../utils/api-response.js";
 import { CreateEventDto, UpdateEventDto, EventSearchQueryDto, CreateEventParticipationDto, verifyParticipation, verifySubmission, CreateSubmissionThreadDto, CreateSubmissionRoundDto, UpdateSubmissionRoundDto, ReviewSubmissionDto } from "@repo/shared";
 import crypto from "crypto";
-import { getDuplicatePolicy, getRewardModel } from "@repo/shared";
+import { getDuplicatePolicy, getRewardModel, entitlementsFor, assessmentDate } from "@repo/shared";
 import { recordSubmissionPhoto } from "./photo-hash.service.js";
 
 /**
@@ -501,14 +501,43 @@ export class EventService {
       (acc, t) => ({ ...acc, [t.state]: (acc[t.state] ?? 0) + 1 }),
       {} as Record<string, number>,
     );
-    // windowDays kept in the response for the existing client, rounded UP so a
-    // two-hour test window reports 1 rather than 0 -- a client that renders
-    // "photo needed every 0 days" would be worse than slightly imprecise.
+
+    // WHAT THIS MONTH IS WORTH, judged at the first of the month rather than
+    // at this instant.
+    //
+    // Tokens change state daily and a benefit is monthly, so something has to
+    // reconcile the two. Assessing at a cut-off means a token going inactive
+    // on the third does not stop that month's milk, and a household is never
+    // told mid-month that something has been taken away. It is reassessed next
+    // month. The live count is returned alongside so the app can say what will
+    // change at the next assessment, which is the honest thing to show.
+    const assessedOn = assessmentDate();
+    const snapRows = (await db.execute(sql`
+      select state, count(*)::int as n
+      from public.household_tokens(${accountId}, ${windowMins}::int, ${assessedOn.toISOString()}::timestamptz)
+      group by state
+    `)) as unknown as { state: string; n: number }[];
+
+    const activeAtAssessment = snapRows.find((r) => r.state === 'ACTIVE')?.n ?? 0;
+    const activeNow = summary.ACTIVE ?? 0;
+
     return {
       tokens,
       summary,
       windowMins,
+      // windowDays kept in the response for the existing client, rounded UP so
+      // a ten-minute test window reports 1 rather than 0. A client rendering
+      // "photo needed every 0 days" would be worse than slightly imprecise.
       windowDays: Math.max(1, Math.ceil(windowMins / 1440)),
+      entitlement: {
+        assessedOn: assessedOn.toISOString(),
+        activeAtAssessment,
+        activeNow,
+        // Non-zero means this month's benefits and the tokens on screen
+        // disagree, which is expected and has to be explained rather than hidden.
+        changeSinceAssessment: activeNow - activeAtAssessment,
+        benefits: entitlementsFor(activeAtAssessment),
+      },
     };
   }
 

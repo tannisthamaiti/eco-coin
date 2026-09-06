@@ -24,6 +24,7 @@ export * from './wallet.dto.js';
 export * from './activities/tree-plantation.js';
 export * from './activities/green-olympiad.js';
 export * from './activities/reward-model.js';
+export * from './benefits.js';
 export * from './activities/verifiers.js';
 export * from './activities/duplicate-check.js';
 export * from './activity.dto.js';
