@@ -43,9 +43,12 @@ export const BENEFITS: Benefit[] = [
     unit: 'units of free electricity each month',
     label: 'Free electricity',
     place: 'Jharkhand',
-    // No route from an entitlement to a household bill yet. Shown to the
-    // household as coming, never as arriving, until the department settles it.
-    live: false,
+    // Live for the Jharkhand pilot. This is the one benefit with a scheme
+    // behind it, 1 urban private-land tree for 5 free units, so a household
+    // told it has earned units can be pointed at something real. The units
+    // still reach the bill by hand, through the department, not through this
+    // app, so the figure here is the claim rather than a receipt.
+    live: true,
   },
   {
     id: 'rainbow',
