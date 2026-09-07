@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from './Text';
 import { colors, theme } from '../styles/theme';
@@ -20,7 +20,7 @@ import { CURRENCY_NAME } from '../constants/currency';
  * benefit that quietly contradicts the tokens on the same page is how a
  * household stops believing either figure.
  */
-export function TokenBenefits() {
+export function TokenBenefits({ onSelect }: { onSelect?: (benefit: any) => void }) {
   const { data } = useMyTokens();
   const ent = (data as any)?.data?.entitlement;
   if (!ent) return null;
@@ -58,31 +58,44 @@ export function TokenBenefits() {
           Keep a tree active and its benefits begin next month.
         </Text>
       ) : (
-        earned.map((b: any) => (
-          <View key={b.id} style={styles.row}>
-            <View style={[styles.tick, !b.live && styles.tickPending]}>
-              <Ionicons
-                name={b.live ? 'checkmark' : 'time-outline'}
-                size={15}
-                color={b.live ? '#166534' : '#8a5a12'}
-              />
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text variant="cardInfo" weight="bold">
-                {b.amount !== null
-                  ? `${b.amount} ${b.id === 'rainbow' ? CURRENCY_NAME : b.unit}`
-                  : b.label}
-              </Text>
-              <Text variant="small" color="textSecondary">
-                {b.amount !== null && b.id === 'rainbow' ? 'each month' : b.amount !== null ? b.label : b.unit}
-                {b.place ? ` · ${b.place}` : ''}
-                {/* Said plainly. A household told it has earned something that
-                    has no delivery route yet will go looking for it. */}
-                {!b.live ? ' · not yet being paid out' : ''}
-              </Text>
-            </View>
-          </View>
-        ))
+        earned.map((b: any) => {
+          /* Only a live benefit opens. Tapping a row that has no delivery
+             route yet would promise a next step that does not exist. */
+          const openable = Boolean(b.live && onSelect);
+          const Row: any = openable ? TouchableOpacity : View;
+          return (
+            <Row
+              key={b.id}
+              style={styles.row}
+              {...(openable ? { onPress: () => onSelect!(b), activeOpacity: 0.6 } : {})}
+            >
+              <View style={[styles.tick, !b.live && styles.tickPending]}>
+                <Ionicons
+                  name={b.live ? 'checkmark' : 'time-outline'}
+                  size={15}
+                  color={b.live ? '#166534' : '#8a5a12'}
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text variant="cardInfo" weight="bold">
+                  {b.amount !== null
+                    ? `${b.amount} ${b.id === 'rainbow' ? CURRENCY_NAME : b.unit}`
+                    : b.label}
+                </Text>
+                <Text variant="small" color="textSecondary">
+                  {b.amount !== null && b.id === 'rainbow' ? 'each month' : b.amount !== null ? b.label : b.unit}
+                  {b.place ? ` · ${b.place}` : ''}
+                  {/* Said plainly. A household told it has earned something that
+                      has no delivery route yet will go looking for it. */}
+                  {!b.live ? ' · not yet being paid out' : ''}
+                </Text>
+              </View>
+              {openable && (
+                <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+              )}
+            </Row>
+          );
+        })
       )}
 
     </View>
