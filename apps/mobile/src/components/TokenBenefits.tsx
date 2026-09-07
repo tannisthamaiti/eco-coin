@@ -28,7 +28,6 @@ export function TokenBenefits() {
   const { activeAtAssessment, changeSinceAssessment, benefits = [], assessedOn } = ent;
   const month = new Date(assessedOn).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   const earned = benefits.filter((b: any) => b.earned);
-  const next = benefits.filter((b: any) => !b.earned).sort((a: any, b: any) => a.shortfall - b.shortfall)[0];
 
   return (
     <View>
@@ -86,12 +85,6 @@ export function TokenBenefits() {
         ))
       )}
 
-      {next && (
-        <Text variant="small" color="textSecondary" style={styles.next}>
-          {next.shortfall} more active {next.shortfall === 1 ? 'tree' : 'trees'} unlocks {next.label.toLowerCase()}
-          {next.place ? `, ${next.place}` : ''}.
-        </Text>
-      )}
     </View>
   );
 }
@@ -115,5 +108,4 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   tickPending: { backgroundColor: '#FDF1E0' },
-  next: { marginTop: 10, fontStyle: 'italic' },
 });

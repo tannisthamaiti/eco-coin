@@ -178,6 +178,23 @@ export default function MainLayout() {
         }}
       />
       
+      {/* Benefits sits beside the wallet on purpose. The wallet answers "how
+          much do I have", this answers "what does it get me", and for a
+          household that reads little English the second question was buried
+          under a scroll before it had a tab of its own. */}
+      <Tabs.Screen
+        name="(shared)/benefits"
+        options={{
+          title: 'Benefits',
+          // A household thing. An officer has no tokens, so the tab would be
+          // an empty screen for them.
+          href: !isAdmin ? '/(main)/(shared)/benefits' : null,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="gift-outline" size={size} color={color} />
+          ),
+        }}
+      />
+
       <Tabs.Screen
         name="(shared)/wallet"
         options={{

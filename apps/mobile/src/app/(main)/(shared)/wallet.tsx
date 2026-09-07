@@ -9,7 +9,6 @@ import { theme } from '../../../styles/theme';
 import { ProfileGate } from '../../../components/ProfileGate';
 import { useMyWallet, useMyBalance, useMyTransactions } from '../../../hooks/useWallet';
 import { TreeTokens } from '../../../components/TreeTokens';
-import { TokenBenefits } from '../../../components/TokenBenefits';
 import { CURRENCY_NAME, formatCurrency } from '../../../constants/currency';
 
 /**
@@ -241,16 +240,6 @@ function WalletContent() {
             <Text variant="heading" style={{ fontSize: 20 }}>My trees</Text>
           </View>
           <TreeTokens />
-        </View>
-
-        {/* What those trees are worth this month. Placed directly under the
-            counts, because the first question after "how many" is "and what
-            does that get me". */}
-        <View style={styles.transactionsHeader}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <Text variant="heading" style={{ fontSize: 20 }}>What they give you</Text>
-          </View>
-          <TokenBenefits />
         </View>
 
         <View style={styles.transactionsHeader}>
