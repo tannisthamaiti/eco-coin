@@ -84,7 +84,8 @@ async function judgePair(args: {
     user: parts,
   });
 
-  const verdict = value.sameSubject === "yes" || value.sameSubject === "no" ? value.sameSubject : "unclear";
+  const said = String(value.sameSubject ?? "").trim().toLowerCase();
+  const verdict = said === "yes" || said === "no" ? said : "unclear";
   return {
     sameSubject: verdict,
     confidence: clamp01(value.confidence),
@@ -95,7 +96,7 @@ async function judgePair(args: {
 
 /** What a comparison means, given what was expected of that pair. */
 function concernFor(c: Candidate, j: Judgement | null, subject: string, maxBits: number): string | null {
-  // No model needed for this one: the quarterly photo must be a new photo.
+  // No model needed for this one: a new round must bring a new photo.
   if (c.sameClaim && c.hashDistance !== null && c.hashDistance <= maxBits) {
     return "The same image as an earlier round of this claim, not a new photo.";
   }
@@ -157,54 +158,59 @@ export const similarityCheck: CheckImplementation = {
     const myLabels = labelsFrom(context.resultOf("vision.identify")?.data);
     const myImage = cerebrasConfigured() ? ((await context.images(1).catch(() => []))[0] ?? null) : null;
 
-    const comparisons: Record<string, unknown>[] = [];
-    let model: string | null = null;
+    // Every pair at once. Each is an independent model call, and one slow
+    // answer should not hold up the others.
+    const judged = await Promise.all(
+      candidates.map(async (c) => {
+        const theirs = stored.get(c.roundId);
+        const theirImageUrl = c.photoUrl ?? theirs?.frameUrls[0] ?? null;
+        let judgement: Judgement | null = null;
+        let error: string | null = null;
 
-    for (const c of candidates) {
-      const theirs = stored.get(c.roundId);
-      const theirImageUrl = c.photoUrl ?? theirs?.frameUrls[0] ?? null;
-      let judgement: Judgement | null = null;
-      let error: string | null = null;
-
-      if (cerebrasConfigured()) {
-        try {
-          judgement = await judgePair({
-            subject,
-            mine: { image: myImage, labels: myLabels },
-            theirs: {
-              image: theirImageUrl ? await modelSized(await fetchPhoto(theirImageUrl)) : null,
-              labels: theirs?.labels ?? [],
-            },
-            daysApart: daysBetween(evidence.submittedAt, c.submittedAt),
-            metresApart: c.metresApart,
-            hashDistance: c.hashDistance,
-          });
-          model = judgement.model;
-        } catch (err) {
-          error = (err as Error).message;
+        if (cerebrasConfigured()) {
+          try {
+            judgement = await judgePair({
+              subject,
+              mine: { image: myImage, labels: myLabels },
+              theirs: {
+                image: theirImageUrl ? await modelSized(await fetchPhoto(theirImageUrl)) : null,
+                labels: theirs?.labels ?? [],
+              },
+              daysApart: daysBetween(evidence.submittedAt, c.submittedAt),
+              metresApart: c.metresApart,
+              hashDistance: c.hashDistance,
+            });
+          } catch (err) {
+            error = (err as Error).message;
+          }
         }
-      }
 
-      comparisons.push({
-        roundId: c.roundId,
-        relation: c.sameClaim ? "same-claim" : c.sameHousehold ? "same-household" : "other-household",
-        photoUrl: theirImageUrl,
-        userName: c.userName,
-        accountId: c.accountId,
-        submittedAt: c.submittedAt,
-        daysApart: daysBetween(evidence.submittedAt, c.submittedAt),
-        metresApart: c.metresApart !== null ? Math.round(c.metresApart) : null,
-        hashDistance: c.hashDistance,
-        verdict: judgement?.sameSubject ?? null,
-        confidence: judgement?.confidence ?? null,
-        reason: judgement?.reason ?? null,
-        concern: concernFor(c, judgement, subject, maxBits),
-        error,
-      });
-    }
+        return {
+          model: judgement?.model ?? null,
+          comparison: {
+            roundId: c.roundId,
+            relation: c.sameClaim ? "same-claim" : c.sameHousehold ? "same-household" : "other-household",
+            photoUrl: theirImageUrl,
+            userName: c.userName,
+            accountId: c.accountId,
+            submittedAt: c.submittedAt,
+            daysApart: daysBetween(evidence.submittedAt, c.submittedAt),
+            metresApart: c.metresApart !== null ? Math.round(c.metresApart) : null,
+            hashDistance: c.hashDistance,
+            verdict: judgement?.sameSubject ?? null,
+            confidence: judgement?.confidence ?? null,
+            reason: judgement?.reason ?? null,
+            concern: concernFor(c, judgement, subject, maxBits),
+            error,
+          } as Record<string, unknown>,
+        };
+      }),
+    );
 
+    const comparisons = judged.map((j) => j.comparison);
+    const model = judged.find((j) => j.model)?.model ?? null;
     const concerns = comparisons.filter((c) => c.concern);
-    const judged = comparisons.filter((c) => c.verdict !== null);
+    const answered = comparisons.filter((c) => c.verdict !== null);
     const data = { subject, model, compared: comparisons.length, comparisons };
     const plural = (n: number) => `${n} earlier submission${n === 1 ? "" : "s"}`;
 
@@ -225,13 +231,13 @@ export const similarityCheck: CheckImplementation = {
         data,
       };
     }
-    if (judged.length === 0) {
+    if (answered.length === 0) {
       return { outcome: "error", score: null, detail: `${plural(comparisons.length)} found, but none could be compared.`, data };
     }
     return {
       outcome: "pass",
       score: null,
-      detail: `Compared with ${plural(judged.length)}. Nothing looks wrong.`,
+      detail: `Compared with ${plural(answered.length)}. Nothing looks wrong.`,
       data,
     };
   },

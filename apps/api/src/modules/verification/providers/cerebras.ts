@@ -57,22 +57,33 @@ export async function cerebrasJson<T>(args: {
       )
     : parts.map((p) => (p.type === "text" ? p.text : "")).join("\n");
 
-  const res = await fetch(CEREBRAS_ENDPOINT, {
-    method: "POST",
-    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      model,
-      max_tokens: args.maxTokens ?? 3000,
-      temperature: 0,
-      messages: [
-        { role: "system", content: args.system },
-        { role: "user", content },
-      ],
-    }),
-    signal: AbortSignal.timeout(90_000),
+  const request = JSON.stringify({
+    model,
+    max_tokens: args.maxTokens ?? 3000,
+    temperature: 0,
+    messages: [
+      { role: "system", content: args.system },
+      { role: "user", content },
+    ],
   });
 
-  const text = await res.text();
+  // One retry on a gateway error. The first live run met a 504 from Cerebras's
+  // upstream that did not repeat on the next call. More retries would only hold
+  // a check open longer, and 30 seconds per attempt bounds a stuck call.
+  let res!: Response;
+  let text = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    res = await fetch(CEREBRAS_ENDPOINT, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: request,
+      signal: AbortSignal.timeout(30_000),
+    });
+    text = await res.text();
+    if (attempt === 2 || ![502, 503, 504].includes(res.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+
   if (!res.ok) {
     // An HTML page rather than JSON means something in front of Cerebras
     // refused this server, not that the request itself was wrong.

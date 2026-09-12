@@ -7,7 +7,7 @@ import type { Identification } from "./plantnet.js";
  */
 const LOOK_FOR: Record<string, string> = {
   tree:
-    "a tree, sapling or planted seedling. If one is present, name the most likely species, preferring species common in India.",
+    "a tree, sapling or planted seedling. If one is present, name its most likely species first, preferring species common in India.",
   garbage:
     "dumped garbage, litter or waste. If present, name the kinds of waste visible, such as plastic bags, bottles, construction debris, food waste or electronic waste.",
 };
@@ -36,10 +36,15 @@ export async function identifyWithVision(images: Buffer[], subject: string): Pro
     user: [
       {
         type: "text",
+        // "labels" always describes what is visible, even when the subject is
+        // absent. Measured on the first live run: asked only for a tree, the
+        // model saw a hanging fern, answered present=false with no labels, and
+        // the reviewer was told nothing about what the photo actually showed.
         text:
-          `The images are from one submission. Look for ${lookFor} ` +
+          `The images are from one submission. Decide whether they show ${lookFor} ` +
           'Reply only with JSON: {"present": true or false, "labels": [{"name": "<what you see>", "score": <confidence from 0 to 1>}]}. ' +
-          "At most three labels, best first. Use an empty list when nothing is present.",
+          '"present" is only about that question. "labels" always names the main things actually visible, ' +
+          "at most three, best first, even when present is false, so a reviewer can see what the photo shows instead.",
       },
       ...images.slice(0, 3).map((jpeg) => ({ type: "image" as const, jpeg })),
     ],

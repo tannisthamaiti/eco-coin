@@ -63,13 +63,16 @@ export const CHECKS = {
   },
   'vision.identify': {
     id: 'vision.identify',
-    version: '1.0.0',
+    // 1.1.0: when the subject is absent, the vision model also names what the
+    // photo shows. 1.0.0 said only "not recognised".
+    version: '1.1.0',
     label: 'What is in the picture',
     description:
       'Identifies the subject in the photo, or in frames from the video. Trees go to ' +
       'Pl@ntNet, a plant identification service run by public research institutes. ' +
       'Other subjects, such as garbage, go to a vision model on Cerebras, and so do ' +
-      'trees when Pl@ntNet is not set up. The finding names which one answered.',
+      'trees when Pl@ntNet is not set up. The finding names which one answered, and ' +
+      'when the subject is not there, the vision model says what the photo shows instead.',
     accepts: ['photo', 'video'],
     // A model's opinion, and weak on young saplings, which are exactly what a
     // new plantation photographs.
@@ -225,6 +228,11 @@ export type Finding = {
 export type RoundCheckReport = {
   /** False when no such round could be found. */
   recorded: boolean;
+  /**
+   * True when checks were still running as this report was made. Checks
+   * without a final answer yet have a null finding.
+   */
+  running?: boolean;
   checks: {
     checkId: string;
     checkVersion: string;

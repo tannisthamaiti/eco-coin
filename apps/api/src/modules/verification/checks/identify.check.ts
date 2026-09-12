@@ -42,13 +42,25 @@ export const identifyCheck: CheckImplementation = {
       ? await identifyPlant(images)
       : await identifyWithVision(images, subject);
 
-    const source = identification.provider === "plantnet" ? "Pl@ntNet" : "Cerebras vision";
-    const noun = PLANT_SUBJECTS.has(subject) ? "tree or plant" : subject;
+    const byPlantnet = identification.provider === "plantnet";
+    const source = byPlantnet ? "Pl@ntNet" : "Cerebras vision";
+    // Pl@ntNet answers "is there a plant"; the vision model is asked about the
+    // subject itself, so the noun has to say which question was asked.
+    const noun = PLANT_SUBJECTS.has(subject) ? (byPlantnet ? "plant" : "tree or sapling") : subject;
     const top = identification.labels[0];
     const data = { subject, minScore, imagesLooked: images.length, ...identification };
 
     if (!identification.recognised) {
-      return { outcome: "fail", score: 0, detail: `${source}: no ${noun} was recognised.`, data };
+      // Pl@ntNet only says no. The vision model also names what the photo does
+      // show, which tells a reviewer far more: a fern in a hanging basket reads
+      // very differently from a blank wall.
+      const shows = byPlantnet ? "" : identification.labels.map((l) => l.name).join(", ");
+      return {
+        outcome: "fail",
+        score: 0,
+        detail: shows ? `${source}: no ${noun} found. The photo shows ${shows}.` : `${source}: no ${noun} found.`,
+        data,
+      };
     }
 
     if (!top) {

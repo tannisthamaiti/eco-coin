@@ -129,11 +129,12 @@ function makeContext(
 ): CheckContext {
   const frameCount = Number(policy.find((p) => p.check === "media.video")?.params?.frames ?? 4);
   let videoRun: Promise<VideoAnalysis | null> | null = null;
+  const imageRuns = new Map<number, Promise<Buffer[]>>();
 
   const video = () =>
     (videoRun ??= evidence.videoUrl ? analyseVideo(evidence.videoUrl, frameCount) : Promise.resolve(null));
 
-  const images = async (max: number): Promise<Buffer[]> => {
+  const loadImages = async (max: number): Promise<Buffer[]> => {
     const raw: Buffer[] = [];
     if (evidence.photoUrl) {
       const photo = await fetchPhoto(evidence.photoUrl);
@@ -153,12 +154,20 @@ function makeContext(
         if (analysed) raw.push(...analysed.frames);
       }
     }
-    const picked = pickEvenly(raw, max);
     return Promise.all(
-      picked.map((bytes) =>
+      pickEvenly(raw, max).map((bytes) =>
         sharp(bytes).rotate().resize(768, 768, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer(),
       ),
     );
+  };
+
+  const images = (max: number) => {
+    let run = imageRuns.get(max);
+    if (!run) {
+      run = loadImages(max);
+      imageRuns.set(max, run);
+    }
+    return run;
   };
 
   return { video, images, resultOf: (id) => results.get(id) ?? null };
@@ -173,6 +182,14 @@ type StoredRow = {
   data: Record<string, unknown> | null;
 };
 
+async function readStored(roundId: string): Promise<StoredRow[]> {
+  return (await db.execute(sql`
+    select check_id, check_version, outcome, score, detail, data
+      from public.verification_findings
+     where round_id = ${roundId}::uuid
+  `)) as unknown as StoredRow[];
+}
+
 async function save(evidence: RoundEvidence, entry: PolicyEntry, version: string, result: CheckResult) {
   await db.execute(sql`
     insert into public.verification_findings
@@ -186,25 +203,30 @@ async function save(evidence: RoundEvidence, entry: PolicyEntry, version: string
   `);
 }
 
+function reportEntry(entry: PolicyEntry, finding: Finding | null): RoundCheckReport["checks"][number] {
+  const def = getCheckDefinition(entry.check)!;
+  return {
+    checkId: def.id,
+    checkVersion: def.version,
+    label: def.label,
+    description: def.description,
+    onFail: entry.onFail,
+    finding,
+  };
+}
+
 /**
- * Every check in the round's policy, with its finding.
- *
  * pass and fail are final for a check version and are read back, not run
  * again. skipped and error are run again, because what stopped them (a photo
  * still hashing, a network failure, a key not yet set) may have gone away.
  */
-export async function checkRound(roundId: string): Promise<RoundCheckReport> {
+async function runChecks(roundId: string): Promise<RoundCheckReport> {
   if (!UUID.test(roundId)) return { recorded: false, checks: [] };
   const evidence = await loadRound(roundId);
   if (!evidence) return { recorded: false, checks: [] };
 
   const policy = getCheckPolicy(evidence.typeIdentifier, evidence.version);
-  const storedRows = (await db.execute(sql`
-    select check_id, check_version, outcome, score, detail, data
-      from public.verification_findings
-     where round_id = ${roundId}::uuid
-  `)) as unknown as StoredRow[];
-
+  const storedRows = await readStored(roundId);
   const results = new Map<string, CheckResult>();
   const context = makeContext(evidence, policy, results);
   const checks: RoundCheckReport["checks"] = [];
@@ -233,17 +255,74 @@ export async function checkRound(roundId: string): Promise<RoundCheckReport> {
     }
 
     results.set(def.id, result);
-    checks.push({
-      checkId: def.id,
-      checkVersion: def.version,
-      label: def.label,
-      description: def.description,
-      onFail: entry.onFail,
-      finding: { checkId: def.id, checkVersion: def.version, ...result },
-    });
+    checks.push(reportEntry(entry, { checkId: def.id, checkVersion: def.version, ...result }));
   }
 
   return { recorded: true, checks };
+}
+
+/**
+ * Runs in progress, by round. The reviewer's screen polls while checks are
+ * running, and the background run after a submission may still be going when
+ * an officer opens the thread. Without this each poll would start another run
+ * and pay for the same model calls again.
+ */
+const inFlight = new Map<string, Promise<RoundCheckReport>>();
+
+/** Every check in the round's policy, with its finding. */
+export function checkRound(roundId: string): Promise<RoundCheckReport> {
+  const running = inFlight.get(roundId);
+  if (running) return running;
+
+  const run = runChecks(roundId).finally(() => inFlight.delete(roundId));
+  // Marked as handled here: a caller that stops waiting (see checkRoundWithin)
+  // must not turn a later failure into an unhandled rejection that stops the API.
+  run.catch(() => undefined);
+  inFlight.set(roundId, run);
+  return run;
+}
+
+/**
+ * What is stored so far, without running anything. A check with no final
+ * answer yet comes back as null, so the screen shows it as still running
+ * rather than as passed.
+ */
+async function storedReport(roundId: string): Promise<RoundCheckReport> {
+  if (!UUID.test(roundId)) return { recorded: false, checks: [] };
+  const evidence = await loadRound(roundId);
+  if (!evidence) return { recorded: false, checks: [] };
+
+  const rows = await readStored(roundId);
+  const checks = getCheckPolicy(evidence.typeIdentifier, evidence.version).map((entry) => {
+    const def = getCheckDefinition(entry.check)!;
+    const row = rows.find((r) => r.check_id === def.id && r.check_version === def.version);
+    const final = row && (row.outcome === "pass" || row.outcome === "fail");
+    return reportEntry(
+      entry,
+      final
+        ? { checkId: def.id, checkVersion: def.version, outcome: row.outcome, score: row.score, detail: row.detail, data: row.data ?? {} }
+        : null,
+    );
+  });
+  return { recorded: true, running: true, checks };
+}
+
+/**
+ * For the reviewer's screen. Measured on the first live run, a round with two
+ * model comparisons took over a minute when Cerebras was slow, far longer than
+ * a phone should wait on one request. So the screen gets the full report if the
+ * checks finish within `ms`, otherwise what is stored so far marked as running,
+ * while the run carries on and stores its findings for the next poll.
+ */
+export async function checkRoundWithin(roundId: string, ms: number): Promise<RoundCheckReport> {
+  const run = checkRound(roundId);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  const first = await Promise.race([run, timedOut]);
+  clearTimeout(timer);
+  return first ?? storedReport(roundId);
 }
 
 /** For after a submission: never throws, never holds up the household. */
@@ -263,14 +342,10 @@ export function checkRoundInBackground(roundId: string): void {
  */
 export async function findingsForApproval(roundId: string) {
   try {
-    const rows = (await db.execute(sql`
-      select check_id, check_version, outcome, score, detail
-        from public.verification_findings
-       where round_id = ${roundId}::uuid
-       order by check_id
-    `)) as unknown as StoredRow[];
+    const rows = await readStored(roundId);
     return rows
       .filter((r) => getCheckDefinition(r.check_id)?.version === r.check_version)
+      .sort((a, b) => a.check_id.localeCompare(b.check_id))
       .map((r) => ({ checkId: r.check_id, checkVersion: r.check_version, outcome: r.outcome, score: r.score, detail: r.detail }));
   } catch (err) {
     console.warn(`[verification] could not read findings for round ${roundId}:`, (err as Error).message);

@@ -199,9 +199,11 @@ export function useInfiniteAllEventSubmissions(eventId: string, search?: string)
 /**
  * What the verification checks found for a round, for the reviewer.
  *
- * Checks run in the background after a submission, and a photo is hashed a few
- * seconds after it arrives. A check that was waiting on that says so with
- * `transient`, and this polls every five seconds until nothing is waiting.
+ * Checks run in the background after a submission, and measuring a video or
+ * asking a model can take longer than one request should wait. The server then
+ * answers with what it has, marked `running`, and a check waiting on the photo
+ * hash says so with `transient`. Either way this polls every five seconds
+ * until nothing is waiting.
  */
 export function useRoundChecks(roundId: string, enabled = true) {
   return useQuery({
@@ -211,7 +213,9 @@ export function useRoundChecks(roundId: string, enabled = true) {
     staleTime: 15_000,
     refetchInterval: (query) => {
       const report = query.state.data?.data;
-      const waiting = report?.checks.some((c) => (c.finding?.data as any)?.transient === true);
+      const waiting =
+        report?.running === true ||
+        report?.checks.some((c) => (c.finding?.data as any)?.transient === true);
       return waiting ? 5_000 : false;
     },
   });

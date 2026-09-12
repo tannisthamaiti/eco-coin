@@ -59,8 +59,9 @@ export function FindingsCard({ roundId }: { roundId: string }) {
           color={flagged > 0 ? colors.warning : colors.success}
         />
         <Text variant="small" style={styles.headerText}>
-          {flagged > 0 ? `${flagged} flagged` : 'Nothing flagged'}
-          {notRun > 0 ? ` · ${notRun} not run` : ''}
+          {report.running ? 'Checks still running · ' : ''}
+          {flagged > 0 ? `${flagged} flagged` : report.running ? 'nothing flagged yet' : 'Nothing flagged'}
+          {!report.running && notRun > 0 ? ` · ${notRun} not run` : ''}
         </Text>
       </View>
 
