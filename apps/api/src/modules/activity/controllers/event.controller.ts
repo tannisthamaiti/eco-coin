@@ -84,19 +84,6 @@ export class EventController {
     }
   }
 
-  /** Admin only: what else looks like this round's photo. */
-  async getRoundDuplicates(req: Request, res: Response, next: NextFunction) {
-    try {
-      const result = await eventService.findDuplicatesForRound(
-        req.params.roundId as string,
-        String(req.query.typeIdentifier ?? 'TREE_PLANTATION'),
-        String(req.query.version ?? '0.1'),
-      );
-      res.status(200).json({ success: true, data: result });
-    } catch (error) {
-      next(error);
-    }
-  }
 
   /** The signed-in household's own tokens. */
   async getMyTokens(req: Request, res: Response, next: NextFunction) {

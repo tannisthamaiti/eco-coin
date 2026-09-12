@@ -40,6 +40,8 @@
     "typescript": "5.9.2"
   },
   "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "@ffprobe-installer/ffprobe": "2.1.2",
     "@repo/shared": "workspace:*",
     "bcrypt": "^5.1.1",
     "cloudinary": "^2.10.1",

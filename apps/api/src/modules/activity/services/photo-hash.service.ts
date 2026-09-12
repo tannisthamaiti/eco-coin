@@ -75,8 +75,11 @@ export async function hashImage(bytes: Buffer): Promise<string | null> {
   }
 }
 
-/** Fetches a photo, with a ceiling so a huge file cannot stall the request. */
-async function fetchPhoto(url: string): Promise<Buffer | null> {
+/**
+ * Fetches a photo, with a ceiling so a huge file cannot stall the request.
+ * Exported for the verification checks, which fetch photos and saved frames.
+ */
+export async function fetchPhoto(url: string): Promise<Buffer | null> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) {

@@ -109,26 +109,15 @@ export const reviewActivityRound = async (participationId: string, threadId: str
   return response.data;
 };
 
-export type DuplicateMatch = {
-  round_id: string;
-  submission_id: string;
-  event_id: string;
-  user_id: string;
-  user_name: string;
-  account_id: string;
-  photo_url: string;
-  created_at: string;
-  /** Differing bits out of 64. Null means one side had no hash. */
-  hash_distance: number | null;
-  /** Null means one side had no location. */
-  metres_apart: number | null;
-  same_household: boolean;
-};
-
-export const getRoundDuplicates = async (
+/**
+ * What the verification checks found for one round: the 30-second video, what
+ * is in the picture, and whether it has been seen before. The checks and their
+ * rules are published in @repo/shared (checks/index.ts).
+ */
+export const getRoundChecks = async (
   roundId: string,
-): Promise<{ data: { checked: boolean; matches: DuplicateMatch[] } }> => {
-  const response = await apiClient.get(`/activities/submissions/rounds/${roundId}/duplicates`);
+): Promise<{ data: import('@repo/shared').RoundCheckReport }> => {
+  const response = await apiClient.get(`/activities/submissions/rounds/${roundId}/checks`);
   return response.data;
 };
 

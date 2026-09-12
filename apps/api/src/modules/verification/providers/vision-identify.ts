@@ -1,0 +1,59 @@
+import { cerebrasJson, clamp01 } from "./cerebras.js";
+import type { Identification } from "./plantnet.js";
+
+/**
+ * What to look for, per subject. Adding a subject such as garbage is a line
+ * here and an entry in the published policy, not a new check.
+ */
+const LOOK_FOR: Record<string, string> = {
+  tree:
+    "a tree, sapling or planted seedling. If one is present, name the most likely species, preferring species common in India.",
+  garbage:
+    "dumped garbage, litter or waste. If present, name the kinds of waste visible, such as plastic bags, bottles, construction debris, food waste or electronic waste.",
+};
+
+export function describesSubject(subject: string): boolean {
+  return subject in LOOK_FOR;
+}
+
+/**
+ * Identifies a subject with the Cerebras vision model.
+ *
+ * Used for anything Pl@ntNet does not cover, and for trees when Pl@ntNet is not
+ * set up. The finding records which provider answered, so a reviewer and an
+ * auditor can tell a botanical identification from a general model's opinion.
+ */
+export async function identifyWithVision(images: Buffer[], subject: string): Promise<Identification> {
+  const lookFor = LOOK_FOR[subject] ?? `${subject}.`;
+
+  const { value, model } = await cerebrasJson<{
+    present?: boolean;
+    labels?: { name?: string; score?: number }[];
+  }>({
+    system:
+      "You check photos submitted to an ecological verification programme in India. " +
+      "Describe only what is visible in the images. Do not guess beyond them.",
+    user: [
+      {
+        type: "text",
+        text:
+          `The images are from one submission. Look for ${lookFor} ` +
+          'Reply only with JSON: {"present": true or false, "labels": [{"name": "<what you see>", "score": <confidence from 0 to 1>}]}. ' +
+          "At most three labels, best first. Use an empty list when nothing is present.",
+      },
+      ...images.slice(0, 3).map((jpeg) => ({ type: "image" as const, jpeg })),
+    ],
+  });
+
+  const labels = (value.labels ?? [])
+    .filter((l): l is { name: string; score?: number } => typeof l?.name === "string" && l.name.trim() !== "")
+    .slice(0, 3)
+    .map((l) => ({ name: l.name.trim(), scientificName: null, score: clamp01(l.score) }));
+
+  return {
+    provider: "cerebras",
+    providerVersion: model,
+    recognised: value.present === true,
+    labels,
+  };
+}

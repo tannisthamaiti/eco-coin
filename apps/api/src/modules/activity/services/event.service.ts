@@ -6,8 +6,9 @@ import { eq, and, gt, or, isNull, ilike, desc, count, gte, lte, sql } from "driz
 import { ApiError } from "../../../utils/api-response.js";
 import { CreateEventDto, UpdateEventDto, EventSearchQueryDto, CreateEventParticipationDto, verifyParticipation, verifySubmission, CreateSubmissionThreadDto, CreateSubmissionRoundDto, UpdateSubmissionRoundDto, ReviewSubmissionDto } from "@repo/shared";
 import crypto from "crypto";
-import { getDuplicatePolicy, getRewardModel, entitlementsFor, assessmentDate } from "@repo/shared";
+import { getRewardModel, entitlementsFor, assessmentDate, getCheckPolicy } from "@repo/shared";
 import { recordSubmissionPhoto } from "./photo-hash.service.js";
+import { checkRoundInBackground, findingsForApproval } from "../../verification/verification.service.js";
 
 /**
  * How long an approved photo keeps a tree's token ACTIVE.
@@ -461,27 +462,6 @@ export class EventService {
   }
 
   /**
-   * Earlier photos that resemble this round's, by image or by location.
-   *
-   * Advisory. Neither signal is proof: two saplings genuinely planted three
-   * metres apart in one yard look exactly like a duplicate, and a household
-   * planting several trees is the normal case under a per-beneficiary cap.
-   * This belongs beside the photo on the reviewer's screen, never on an
-   * automatic rejection.
-   */
-  async findDuplicatesForRound(roundId: string, typeIdentifier: string, version: string) {
-    const policy = getDuplicatePolicy(typeIdentifier, version);
-    if (!policy) return { checked: false as const, matches: [] };
-
-    const rows = await db.execute(sql`
-      select * from public.find_duplicate_photos(
-        ${roundId}::uuid, ${policy.maxHashBits}::int, ${policy.maxMetres}::double precision)
-    `);
-
-    return { checked: true as const, policy, matches: rows as unknown as any[] };
-  }
-
-  /**
    * Every token a household holds, with its state worked out now rather than
    * read from a stored flag.
    *
@@ -625,32 +605,40 @@ export class EventService {
       .where(eq(eventSubmissions.id, submissionThread.id))
       .returning();
 
-    // Duplicate checking is declared on the ACTIVITY VERSION, so every event
-    // built on TREE_PLANTATION 0.1 -- the Ranchi drive included -- inherits it
+    // Verification checks are declared on the ACTIVITY VERSION, so every event
+    // built on TREE_PLANTATION 0.1 -- the Ranchi drive included -- inherits them
     // without the organiser opting in. An activity that declares no policy is
     // simply not checked.
-    const policy = getDuplicatePolicy(participationInfo.typeIdentifier, participationInfo.version);
+    const hasChecks = getCheckPolicy(participationInfo.typeIdentifier, participationInfo.version).length > 0;
     const photoUrl = (newRound.data as any)?.photoUrl;
 
-    if (policy && typeof photoUrl === 'string' && photoUrl) {
+    if (hasChecks) {
       const lat = Number((newRound.data as any)?.latitude);
       const lng = Number((newRound.data as any)?.longitude);
 
       // Deliberately not awaited. The submission is already stored and the
-      // household is waiting; fetching and hashing the photo takes seconds and
-      // must not be charged to their request. recordSubmissionPhoto never
-      // throws, so there is no unhandled rejection to leak.
-      void recordSubmissionPhoto({
-        roundId: newRound.id,
-        submissionId: submissionThread!.id,
-        participationId,
-        eventId: participationInfo.eventId,
-        userId: participationInfo.userId,
-        accountId,
-        photoUrl,
-        latitude: Number.isFinite(lat) ? lat : null,
-        longitude: Number.isFinite(lng) ? lng : null,
-      });
+      // household is waiting; fetching a photo, measuring a video and asking a
+      // model take seconds and must not be charged to their request. Neither
+      // function throws, so there is no unhandled rejection to leak.
+      //
+      // The photo is hashed first because the similarity check's image search
+      // reads that hash. A round with only a video goes straight to the checks.
+      const photoRecorded =
+        typeof photoUrl === 'string' && photoUrl
+          ? recordSubmissionPhoto({
+              roundId: newRound.id,
+              submissionId: submissionThread!.id,
+              participationId,
+              eventId: participationInfo.eventId,
+              userId: participationInfo.userId,
+              accountId,
+              photoUrl,
+              latitude: Number.isFinite(lat) ? lat : null,
+              longitude: Number.isFinite(lng) ? lng : null,
+            })
+          : Promise.resolve();
+
+      void photoRecorded.then(() => checkRoundInBackground(newRound.id));
     }
 
     return submissionThread;
@@ -870,6 +858,12 @@ export class EventService {
       throw new ApiError(400, "Can only review PENDING submissions");
     }
 
+    // What the verification checks had found when the officer decided, current
+    // check versions only. Kept on the round with the decision, so a token can
+    // be traced to the published checks, and their versions, it was approved
+    // under -- the record the authorisation document's section 6 relies on.
+    const checks = await findingsForApproval(submissionId);
+
     // Update history
     history[roundIndex] = {
       ...history[roundIndex],
@@ -882,7 +876,8 @@ export class EventService {
       // approved at 17:20 was already past a 10-minute deadline the moment it
       // was accepted, so approving it did not revive the token.
       reviewedAt: new Date().toISOString(),
-      verifierResponse: data.verifierResponse
+      verifierResponse: data.verifierResponse,
+      checks,
     };
 
     const overallStatus = history.length > 0 ? history[history.length - 1].status : 'APPROVED';

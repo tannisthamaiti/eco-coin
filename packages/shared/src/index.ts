@@ -27,6 +27,7 @@ export * from './activities/reward-model.js';
 export * from './benefits.js';
 export * from './activities/verifiers.js';
 export * from './activities/duplicate-check.js';
+export * from './checks/index.js';
 export * from './activity.dto.js';
 export * from './vote.dto.js';
 export * from './india.js';

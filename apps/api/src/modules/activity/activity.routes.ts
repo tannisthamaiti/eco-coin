@@ -2,6 +2,7 @@ import { Router } from "express";
 import { activityController } from "./controllers/activity.controller.js";
 import { eventController } from "./controllers/event.controller.js";
 import { requireAdmin, requireAuth } from "../auth/auth.middleware.js";
+import { getRoundChecks } from "../verification/verification.controller.js";
 
 const router: Router = Router();
 
@@ -23,7 +24,8 @@ router.patch("/participations/my/:participationId/submissions/:threadId/rounds/:
 router.get("/", requireAdmin, activityController.getActiveActivities.bind(activityController));
 
 // Events (Admin)
-router.get("/submissions/rounds/:roundId/duplicates", requireAdmin, eventController.getRoundDuplicates.bind(eventController));
+// What the verification checks found for a round (video, identification, similarity).
+router.get("/submissions/rounds/:roundId/checks", requireAdmin, getRoundChecks);
 router.post("/events", requireAdmin, eventController.createEvent.bind(eventController));
 router.get("/events", requireAdmin, eventController.getActiveEvents.bind(eventController));
 router.get("/events/:eventId", requireAdmin, eventController.getEventById.bind(eventController));

@@ -90,6 +90,12 @@ export const TreePlantationVersion0_1 = {
         description: "Upload a clear photo of the planted tree.",
         meta: { requiresCamera: true }
       },
+      videoUrl: {
+        type: "string",
+        title: "30-second video",
+        description: "Optional. Walk slowly around the tree while the camera records.",
+        meta: { requiresVideo: true, seconds: 30 }
+      },
       latitude: {
         type: "number",
         title: "Latitude",

@@ -149,7 +149,13 @@ const treePlantationV0_1SubmissionVerifier: SubmissionVerifierFn = async (partic
     photoUrl: newSubmission.photoUrl,
     latitude: newSubmission.latitude,
     longitude: newSubmission.longitude,
-    notes: newSubmission.notes || ''
+    notes: newSubmission.notes || '',
+    // The optional 30-second video. Only its URL is kept; nothing about its
+    // length is trusted from the client, since the video check downloads and
+    // measures it.
+    ...(typeof newSubmission.videoUrl === 'string' && newSubmission.videoUrl
+      ? { videoUrl: newSubmission.videoUrl }
+      : {}),
   };
 
   // Basic logic: If there are previous rounds, ensure they aren't submitting too frequently.

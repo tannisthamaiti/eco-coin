@@ -25,67 +25,9 @@
  * photo, never on an automatic rejection.
  */
 
-export type DuplicateCheckPolicy = {
-  /**
-   * Hamming distance at or below which two photos count as the same image.
-   *
-   * Deliberately tighter than the textbook 10. Measured on BarterWATER's real
-   * submissions: the same photo recompressed, resized or brightened lands at
-   * 0-2 differing bits, while two genuinely different photos sharing a
-   * background -- same sky, same ground, a different sapling in front -- land
-   * at only 7. A cutoff of 10 would therefore flag two trees in one yard as a
-   * duplicate. 5 sits above every same-image case measured and well below 7.
-   *
-   * Raising this trades a false accusation against an honest household for a
-   * slightly better chance of catching a heavily edited reuse. Do not raise it
-   * without re-measuring on real photos.
-   */
-  maxHashBits: number;
-
-  /**
-   * Metres within which two submissions are treated as the same spot.
-   *
-   * A consumer phone's GPS is good to roughly 5-15 m in the open and much worse
-   * under tree cover, which is precisely where these photos get taken. 25 m is
-   * wide enough that the same tree twice reliably matches, and narrow enough to
-   * separate neighbouring plots.
-   */
-  maxMetres: number;
-};
-
-/** Keyed by `${typeIdentifier}_${version}`, exactly like the verifier maps. */
-const duplicatePolicies: Record<string, DuplicateCheckPolicy> = {
-  TREE_PLANTATION_0_1: { maxHashBits: 5, maxMetres: 25 },
-
-  // Green Olympiad: hash yes, proximity no.
-  //
-  // The fraud here is one confirmation screenshot forwarded around a classroom,
-  // which is exactly what a perceptual hash catches -- and a screenshot re-saved
-  // by a messaging app is a near-identical image, so the same tight cutoff
-  // applies.
-  //
-  // maxMetres is 0 because a website registration has no location: submissions
-  // carry no coordinates, and a proximity rule over a whole school would flag
-  // every honest classmate. Zero disables the geographic half rather than
-  // leaving a number that quietly means "anywhere".
-  GREEN_OLYMPIAD_0_1: { maxHashBits: 5, maxMetres: 0 },
-};
-
-/**
- * The duplicate-check policy for an activity version, or null when that
- * version does not ask for one.
- *
- * Null means "this activity does not check", which is not the same as "checked
- * and found nothing" -- callers must keep those apart when they report to a
- * reviewer.
- */
-export function getDuplicatePolicy(
-  typeIdentifier: string,
-  version: string,
-): DuplicateCheckPolicy | null {
-  const key = `${typeIdentifier}_${version.replace(/\./g, '_')}`;
-  return duplicatePolicies[key] ?? null;
-}
+// The thresholds that used to be declared here (5 bits, 25 metres, and 0 metres
+// for Green Olympiad) are now parameters of the match.similarity check,
+// published per activity in checks/index.ts, with the reasons for each value.
 
 /** The dHash grid. 9 wide so each row yields 8 horizontal comparisons. */
 export const HASH_WIDTH = 9;

@@ -10,6 +10,7 @@ import { useMySubmissions, useSubmitActivityRound } from '../../../../../hooks/u
 import { renderActivitySubmissionForm } from '../../../../../components/activities/FormRegistry';
 import { REVIEW_REASON_LABELS, REVIEW_REASON_FOR_HOUSEHOLD, type ReviewReason } from '@repo/shared';
 import { uploadSubmissionPhoto } from '../../../../../utils/upload';
+import { uploadSubmissionVideo } from '../../../../../utils/upload-video';
 
 export default function ParticipationThreadScreen() {
   const router = useRouter();
@@ -76,6 +77,13 @@ export default function ParticipationThreadScreen() {
       
       // Don't send the massive base64 string to the DB
       delete finalFormData.photoBase64;
+
+      // The optional 30-second video goes up from the file on disk, and only
+      // its URL travels with the round.
+      if (finalFormData.videoUri) {
+        finalFormData.videoUrl = await uploadSubmissionVideo(finalFormData.videoUri);
+      }
+      delete finalFormData.videoUri;
 
       submitRound(finalFormData, {
         onSuccess: () => {

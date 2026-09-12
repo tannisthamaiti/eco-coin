@@ -3,22 +3,28 @@ import { ApiError } from "../../utils/api-response.js";
 import crypto from "crypto";
 
 /**
- * Hands the client a one-shot, pre-signed URL to upload a photo straight into
- * Supabase Storage.
+ * Hands the client a one-shot, pre-signed URL to upload a photo or a video
+ * straight into Supabase Storage.
  *
  * This replaced Cloudinary. Submission photos are pictures of beneficiaries'
  * property, and keeping them in the same project as the records they belong to
  * means one set of access rules rather than a second vendor with its own.
  *
- * The image never passes through this server -- it only signs the request, the
- * device uploads directly. That keeps a multi-megabyte photo off the API's
- * memory and off its bandwidth.
+ * The file never passes through this server -- it only signs the request, the
+ * device uploads directly. That keeps a multi-megabyte photo or video off the
+ * API's memory and off its bandwidth.
  *
  * The service-role key is used because signing requires bypassing row-level
  * security. It must never reach the client, which is exactly why this endpoint
  * exists instead of the app talking to Storage itself.
  */
-const BUCKET = "submissions";
+const PHOTO_BUCKET = "submissions";
+
+/** Videos have their own bucket so the photo bucket's 10 MB image-only limit stays tight. */
+const VIDEO_BUCKET = "submission-videos";
+
+const PHOTO_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "heic"];
+const VIDEO_EXTENSIONS = ["mp4", "mov", "3gp"];
 
 export const getUploadUrl = async (req: Request, res: Response) => {
   const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
@@ -31,15 +37,17 @@ export const getUploadUrl = async (req: Request, res: Response) => {
   }
 
   // Only the extension is taken from the caller, and only from a fixed list --
-  // a client-supplied path would let one user overwrite another's photo.
+  // a client-supplied path would let one user overwrite another's file.
   const requested = String(req.query.ext ?? "jpg").toLowerCase();
-  const ext = ["jpg", "jpeg", "png", "webp", "heic"].includes(requested) ? requested : "jpg";
+  const isVideo = VIDEO_EXTENSIONS.includes(requested);
+  const ext = isVideo || PHOTO_EXTENSIONS.includes(requested) ? requested : "jpg";
+  const bucket = isVideo ? VIDEO_BUCKET : PHOTO_BUCKET;
 
   const userId = (req as any).user?.userId ?? "anonymous";
   const path = `${userId}/${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${ext}`;
 
   const signRes = await fetch(
-    `${SUPABASE_URL}/storage/v1/object/upload/sign/${BUCKET}/${path}`,
+    `${SUPABASE_URL}/storage/v1/object/upload/sign/${bucket}/${path}`,
     {
       method: "POST",
       headers: {
@@ -65,11 +73,12 @@ export const getUploadUrl = async (req: Request, res: Response) => {
     data: {
       // PUT the file here. One use, and it expires.
       uploadUrl: `${SUPABASE_URL}/storage/v1${url}`,
-      // Where it will be readable afterwards. The bucket is public-read so the
-      // reviewer's screen can show the photo without minting a URL each time.
-      publicUrl: `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${path}`,
+      // Where it will be readable afterwards. Both buckets are public-read so
+      // the reviewer's screen can show a photo or play a video without minting
+      // a URL each time.
+      publicUrl: `${SUPABASE_URL}/storage/v1/object/public/${bucket}/${path}`,
       path,
-      bucket: BUCKET,
+      bucket,
     },
   });
 };

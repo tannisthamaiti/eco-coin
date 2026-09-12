@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { View, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, Alert, Image, Modal, ScrollView, TextInput } from 'react-native';
+import { View, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, Alert, Image, Modal, ScrollView, TextInput, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,7 +8,7 @@ import { colors, theme } from '../../../../../styles/theme';
 import { TreePlantationVersion0_1, reviewReasonsFor, REVIEW_REASON_LABELS, getRewardModel, type ReviewReason } from '@repo/shared';
 import { useAdminSubmissions, useReviewActivityRound } from '../../../../../hooks/useEvents';
 import { renderActivityRewardForm } from '../../../../../components/activities/FormRegistry';
-import { DuplicateNotice } from '../../../../../components/DuplicateNotice';
+import { FindingsCard } from '../../../../../components/FindingsCard';
 import { CurrencyGrantField } from '../../../../../components/activities/CurrencyGrantField';
 import { CURRENCY_NAME, formatCurrency } from '../../../../../constants/currency';
 
@@ -263,7 +263,7 @@ export default function AdminReviewThreadScreen() {
                     
                     <View style={styles.dataBox}>
                       {Object.entries(item.data).map(([k, v]) => {
-                        if (k === 'photoUrl') return null;
+                        if (k === 'photoUrl' || k === 'videoUrl') return null;
                         return (
                           <Text key={k} variant="small" color="text" style={{ marginBottom: 2 }}>
                             <Text style={{ fontWeight: 'bold' }}>{k}: </Text>
@@ -272,10 +272,24 @@ export default function AdminReviewThreadScreen() {
                         );
                       })}
                     </View>
-                    
-                    {/* Similar photos already submitted. Advisory -- see
-                        DuplicateNotice for why it is worded as an observation. */}
-                    {item.data?.photoUrl && <DuplicateNotice roundId={item.id} />}
+
+                    {/* The 30-second video, opened in the phone's own player
+                        rather than embedded, so this screen needs no video
+                        module. The frames the video check saved appear in the
+                        findings below for a quick look. */}
+                    {item.data?.videoUrl && (
+                      <TouchableOpacity
+                        onPress={() => Linking.openURL(item.data.videoUrl)}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }}
+                      >
+                        <Ionicons name="play-circle-outline" size={20} color={colors.primary} />
+                        <Text variant="small" color="primary" style={{ fontWeight: '600' }}>Play 30-second video</Text>
+                      </TouchableOpacity>
+                    )}
+
+                    {/* What the verification checks found. Advisory -- see
+                        FindingsCard for why it is worded as an observation. */}
+                    {(item.data?.photoUrl || item.data?.videoUrl) && <FindingsCard roundId={item.id} />}
 
                     <View style={styles.bubbleFooter}>
                       <Text variant="small" style={{ fontSize: 10, color: 'rgba(0,0,0,0.5)' }}>{timeString}</Text>

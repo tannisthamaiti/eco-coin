@@ -5,6 +5,7 @@ import { colors, theme } from '../../styles/theme';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
+import { VideoRecorder30s } from '../VideoRecorder30s';
 
 interface Props {
   data: Record<string, any>;
@@ -14,6 +15,7 @@ interface Props {
 export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
   const [isLocating, setIsLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [recorderOpen, setRecorderOpen] = useState(false);
 
   const takePhoto = () => {
     Alert.alert(
@@ -106,11 +108,11 @@ export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
       <View style={styles.fieldContainer}>
         <Text variant="subheading" color="text" style={styles.fieldLabel}>Tree Photo *</Text>
         <Text variant="small" color="textSecondary" style={styles.fieldDesc}>Upload a clear photo of the planted tree.</Text>
-        
+
         {data.photoUrl ? (
           <View style={styles.imagePreview}>
             <Image source={{ uri: data.photoUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-            <TouchableOpacity 
+            <TouchableOpacity
               style={styles.closeBtn}
               onPress={() => onChange('photoUrl', undefined)}
             >
@@ -118,8 +120,8 @@ export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
             </TouchableOpacity>
           </View>
         ) : (
-          <TouchableOpacity 
-            style={styles.fileButton} 
+          <TouchableOpacity
+            style={styles.fileButton}
             onPress={takePhoto}
           >
             <Ionicons name="camera-outline" size={32} color={colors.primary} style={{ marginBottom: 8 }} />
@@ -128,20 +130,54 @@ export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
         )}
       </View>
 
+      {/* 30-second video. Optional, so a household with a weak connection can
+          still submit with the photo alone. */}
+      <View style={styles.fieldContainer}>
+        <Text variant="subheading" color="text" style={styles.fieldLabel}>30-second video</Text>
+        <Text variant="small" color="textSecondary" style={styles.fieldDesc}>
+          Optional. Walk slowly around the tree. The camera stops by itself.
+        </Text>
+
+        {data.videoUri ? (
+          <View style={styles.videoDone}>
+            <Ionicons name="checkmark-circle" size={28} color={colors.success} />
+            <Text variant="paragraph" color="text" style={{ flex: 1, fontWeight: '600' }}>Video recorded</Text>
+            <TouchableOpacity
+              onPress={() => onChange('videoUri', undefined)}
+              style={styles.videoRemove}
+              accessibilityLabel="Remove video"
+            >
+              <Ionicons name="trash-outline" size={22} color={colors.error} />
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity style={styles.fileButton} onPress={() => setRecorderOpen(true)}>
+            <Ionicons name="videocam-outline" size={32} color={colors.primary} style={{ marginBottom: 8 }} />
+            <Text variant="paragraph" color="primary" style={{ fontWeight: '600' }}>Record 30 seconds</Text>
+          </TouchableOpacity>
+        )}
+
+        <VideoRecorder30s
+          visible={recorderOpen}
+          onClose={() => setRecorderOpen(false)}
+          onRecorded={(uri) => onChange('videoUri', uri)}
+        />
+      </View>
+
       {/* Location */}
       <View style={styles.fieldContainer}>
         <Text variant="subheading" color="text" style={styles.fieldLabel}>Location (Lat/Lng) *</Text>
         <Text variant="small" color="textSecondary" style={styles.fieldDesc}>Tap the GPS button to fetch your coordinates.</Text>
-        
+
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <View style={[styles.input, { flex: 1, backgroundColor: '#F8FAFC', justifyContent: 'center' }]}>
             <Text variant="paragraph" color={data.latitude !== undefined ? 'text' : 'textSecondary'}>
-              {data.latitude !== undefined && data.longitude !== undefined 
-                ? `${data.latitude.toFixed(6)}, ${data.longitude.toFixed(6)}` 
+              {data.latitude !== undefined && data.longitude !== undefined
+                ? `${data.latitude.toFixed(6)}, ${data.longitude.toFixed(6)}`
                 : 'Not fetched'}
             </Text>
           </View>
-          <TouchableOpacity 
+          <TouchableOpacity
             style={{ backgroundColor: colors.primary, padding: 12, borderRadius: theme.borderRadius.md }}
             onPress={getLocation}
             disabled={isLocating}
@@ -187,28 +223,39 @@ const styles = StyleSheet.create({
     fontSize: 16,
     minHeight: 48,
   },
-  fileButton: { 
-    borderColor: colors.primary, 
-    borderStyle: 'dashed', 
-    borderWidth: 2, 
-    backgroundColor: '#F0FDF4', 
-    padding: 24, 
+  fileButton: {
+    borderColor: colors.primary,
+    borderStyle: 'dashed',
+    borderWidth: 2,
+    backgroundColor: '#F0FDF4',
+    padding: 24,
     alignItems: 'center',
     borderRadius: theme.borderRadius.md
   },
-  imagePreview: { 
-    position: 'relative', 
-    width: '100%', 
-    height: 200, 
-    borderRadius: theme.borderRadius.md, 
-    overflow: 'hidden' 
+  imagePreview: {
+    position: 'relative',
+    width: '100%',
+    height: 200,
+    borderRadius: theme.borderRadius.md,
+    overflow: 'hidden'
   },
-  closeBtn: { 
-    position: 'absolute', 
-    top: 8, 
-    right: 8, 
-    backgroundColor: 'rgba(0,0,0,0.5)', 
-    padding: 8, 
-    borderRadius: 20 
-  }
+  closeBtn: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    padding: 8,
+    borderRadius: 20
+  },
+  videoDone: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 14,
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  videoRemove: { padding: 6 },
 });
