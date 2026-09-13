@@ -131,6 +131,7 @@ export const similarityCheck: CheckImplementation = {
     const maxBits = Number(params.maxBits ?? 5);
     const maxMetres = Number(params.maxMetres ?? 25);
     const limit = Number(params.maxCandidates ?? 3);
+    const ownRounds = Number(params.ownRounds ?? 2);
 
     // The image lookup needs the photo's hash, written seconds after the
     // submission. Running before then would store a "nothing similar" that is
@@ -144,7 +145,7 @@ export const similarityCheck: CheckImplementation = {
       };
     }
 
-    const candidates = await findCandidates(evidence, { maxBits, maxMetres, limit });
+    const candidates = await findCandidates(evidence, { maxBits, maxMetres, limit, ownRounds });
     if (candidates.length === 0) {
       return {
         outcome: "pass",

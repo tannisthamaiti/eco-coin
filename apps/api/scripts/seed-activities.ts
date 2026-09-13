@@ -7,6 +7,8 @@ import {
   TreePlantationVersion0_1,
   GreenOlympiadActivityType,
   GreenOlympiadVersion0_1,
+  WasteDisposalActivityType,
+  WasteDisposalVersion0_1,
 } from '@repo/shared';
 
 /**
@@ -25,6 +27,7 @@ import {
 const ACTIVITIES = [
   { type: TreePlantationActivityType, version: TreePlantationVersion0_1 },
   { type: GreenOlympiadActivityType, version: GreenOlympiadVersion0_1 },
+  { type: WasteDisposalActivityType, version: WasteDisposalVersion0_1 },
 ];
 
 async function seedActivities() {

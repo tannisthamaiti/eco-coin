@@ -66,15 +66,24 @@ export default function ParticipationThreadScreen() {
       }
     }
 
+    // Waste disposal pays straight away when its checks pass, so both the photo
+    // and the place it was taken are needed before anything is uploaded.
+    if (typeIdentifier === 'WASTE_DISPOSAL') {
+      if (!formData.photoUrl || typeof formData.latitude !== 'number' || typeof formData.longitude !== 'number') {
+        Alert.alert("Missing Fields", "Please take the photo and wait for your location.");
+        return;
+      }
+    }
+
     try {
       let finalFormData = { ...formData };
-      
+
       // If photoBase64 exists, upload it straight to Supabase Storage
       if (finalFormData.photoBase64) {
         const cloudUrl = await uploadSubmissionPhoto(finalFormData.photoBase64);
         finalFormData.photoUrl = cloudUrl; // Save the secure URL to the DB
       }
-      
+
       // Don't send the massive base64 string to the DB
       delete finalFormData.photoBase64;
 
@@ -86,9 +95,21 @@ export default function ParticipationThreadScreen() {
       delete finalFormData.videoUri;
 
       submitRound(finalFormData, {
-        onSuccess: () => {
+        onSuccess: (res: any) => {
           setIsModalVisible(false);
           setFormData({});
+
+          // An activity approved by its published rule answers in the same
+          // request. Said out loud, because a silent screen after an instant
+          // payment reads as "nothing happened".
+          const verdict = res?.data?.verification;
+          if (verdict?.decision === 'approved') {
+            Alert.alert('Verified', verdict.message);
+          } else if (verdict?.decision === 'pending') {
+            Alert.alert('Sent for checking', verdict.message);
+          } else if (verdict?.decision === 'checking') {
+            Alert.alert('Checking', verdict.message);
+          }
         }
       });
     } catch (error: any) {

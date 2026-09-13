@@ -10,6 +10,10 @@ const LOOK_FOR: Record<string, string> = {
     "a tree, sapling or planted seedling. If one is present, name its most likely species first, preferring species common in India.",
   garbage:
     "dumped garbage, litter or waste. If present, name the kinds of waste visible, such as plastic bags, bottles, construction debris, food waste or electronic waste.",
+  // Disposal, not dumping: the photo is proof that waste went somewhere proper.
+  // Waste lying on the ground is exactly what this must NOT count as present.
+  "waste disposal":
+    "waste being disposed of properly: rubbish placed in a dustbin, a bin bag, a recycling bin or a waste collection point, or a spot that has just been cleaned up. Waste left lying on open ground does not count. If present, name the kind of waste and where it is being put.",
 };
 
 export function describesSubject(subject: string): boolean {

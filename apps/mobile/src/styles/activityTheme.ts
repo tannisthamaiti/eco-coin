@@ -17,6 +17,12 @@ export const getActivityTheme = (typeIdentifier?: string): ActivityTheme => {
         lightColor: '#eef8eb',
         backgroundImage: require('../../assets/expo.icon/Assets/tree_plantation_screen_bg.png'),
       };
+    case 'WASTE_DISPOSAL':
+      return {
+        primaryColor: '#0E7490', // teal: clean water, clean streets
+        secondaryColor: '#0891B2',
+        lightColor: '#ECFEFF',
+      };
     // Default fallback
     default:
       return {

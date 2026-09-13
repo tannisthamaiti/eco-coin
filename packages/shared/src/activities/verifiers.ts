@@ -41,7 +41,7 @@ const treePlantationV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
   if (!data.pledge) {
     return { isValid: false, message: 'You must pledge to plant and nurture the trees.' };
   }
-  
+
   const minAge = eligibility.minAge ?? 0;
   const maxAge = eligibility.maxAge ?? 999;
 
@@ -63,7 +63,7 @@ const treePlantationV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
   if (data.age < minAge || data.age > maxAge) {
     return { isValid: false, message: `Your age must be between ${minAge} and ${maxAge}.` };
   }
-  
+
   const allowedDistricts: string[] = eligibility.allowedDistricts || [];
   if (allowedDistricts.length > 0 && data.district) {
     // Case insensitive match
@@ -111,27 +111,52 @@ const greenOlympiadV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
   return { isValid: true };
 };
 
+const wasteDisposalV0_1Verifier: ParticipationVerifierFn = (rules, data) => {
+  const eligibility = readEligibility(rules);
+
+  // District is required, not optional as it is for the other activities.
+  // This activity pays without an officer, so the event's district rule is the
+  // only place anyone decides who may take part, and it cannot be skipped by
+  // leaving the field empty.
+  if (!data.district || !String(data.district).trim()) {
+    return { isValid: false, message: 'Please choose your district.' };
+  }
+
+  const allowedDistricts: string[] = eligibility.allowedDistricts || [];
+  if (allowedDistricts.length > 0) {
+    const districtMatch = allowedDistricts.some(
+      (d) => d.toLowerCase().trim() === String(data.district).toLowerCase().trim(),
+    );
+    if (!districtMatch) {
+      return { isValid: false, message: `Households may take part from: ${allowedDistricts.join(', ')}.` };
+    }
+  }
+
+  return { isValid: true };
+};
+
 // Map of TypeIdentifier_Version -> VerifierFunction
 const verifiersMap: Record<string, ParticipationVerifierFn> = {
   'TREE_PLANTATION_0.1': treePlantationV0_1Verifier,
   'GREEN_OLYMPIAD_0.1': greenOlympiadV0_1Verifier,
+  'WASTE_DISPOSAL_0.1': wasteDisposalV0_1Verifier,
 };
 
 export const verifyParticipation = (
-  typeIdentifier: string, 
-  version: string, 
-  eligibilityRules: Record<string, any>, 
+  typeIdentifier: string,
+  version: string,
+  eligibilityRules: Record<string, any>,
   participationData: Record<string, any>
 ): VerificationResult => {
   const key = `${typeIdentifier}_${version}`;
   const verifier = verifiersMap[key];
-  
+
   if (!verifier) {
     // If no specific verifier is defined, we might just default to true, or throw an error.
     // Assuming if it's missing, it implies no custom eligibility logic is strictly enforced yet.
     return { isValid: true };
   }
-  
+
   return verifier(eligibilityRules, participationData);
 };
 
@@ -161,10 +186,10 @@ const treePlantationV0_1SubmissionVerifier: SubmissionVerifierFn = async (partic
   // Basic logic: If there are previous rounds, ensure they aren't submitting too frequently.
   // For demo: assume valid, but flag as PENDING for admin review because it's a photo.
   // In a real scenario, this is where we'd call an ML Vision API to classify the photo.
-  
-  return { 
-    isValid: true, 
-    assignedStatus: 'PENDING', 
+
+  return {
+    isValid: true,
+    assignedStatus: 'PENDING',
     message: 'Submission received and is pending admin verification.',
     sanitizedData
   };
@@ -198,29 +223,71 @@ const greenOlympiadV0_1SubmissionVerifier: SubmissionVerifierFn = async (
   };
 };
 
+const wasteDisposalV0_1SubmissionVerifier: SubmissionVerifierFn = async (
+  _participationData,
+  _existingHistory,
+  newSubmission,
+) => {
+  const latitude = Number(newSubmission.latitude);
+  const longitude = Number(newSubmission.longitude);
+
+  // Numbers, not merely present. The tree verifier's truthiness test would let
+  // a string like "abc" through; here a location is part of what gets paid for.
+  if (
+    !newSubmission.photoUrl ||
+    newSubmission.latitude === undefined || newSubmission.longitude === undefined ||
+    !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+    Math.abs(latitude) > 90 || Math.abs(longitude) > 180
+  ) {
+    return {
+      isValid: false,
+      assignedStatus: 'REJECTED',
+      message: 'Please take the photo and wait for your location before sending.',
+    };
+  }
+
+  const sanitizedData = {
+    photoUrl: newSubmission.photoUrl,
+    latitude,
+    longitude,
+    notes: typeof newSubmission.notes === 'string' ? newSubmission.notes.slice(0, 500) : '',
+  };
+
+  // PENDING, like every other activity. The approval comes from the published
+  // automatic rule after the checks pass, not from this function, so a round
+  // is never stored as approved before anything has looked at it.
+  return {
+    isValid: true,
+    assignedStatus: 'PENDING',
+    message: 'Received. Checking your photo now.',
+    sanitizedData,
+  };
+};
+
 const submissionVerifiersMap: Record<string, SubmissionVerifierFn> = {
   'TREE_PLANTATION_0.1': treePlantationV0_1SubmissionVerifier,
   'GREEN_OLYMPIAD_0.1': greenOlympiadV0_1SubmissionVerifier,
+  'WASTE_DISPOSAL_0.1': wasteDisposalV0_1SubmissionVerifier,
 };
 
 export const verifySubmission = async (
-  typeIdentifier: string, 
-  version: string, 
+  typeIdentifier: string,
+  version: string,
   participationData: Record<string, any>,
   existingHistory: any[],
   newSubmission: Record<string, any>
 ) => {
   const key = `${typeIdentifier}_${version}`;
   const verifier = submissionVerifiersMap[key];
-  
+
   if (!verifier) {
     // Default fallback if no custom logic exists
-    return { 
-      isValid: true, 
+    return {
+      isValid: true,
       assignedStatus: 'PENDING' as const,
       sanitizedData: newSubmission
     };
   }
-  
+
   return await verifier(participationData, existingHistory, newSubmission);
 };

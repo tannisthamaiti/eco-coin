@@ -66,14 +66,23 @@ function httpUrl(value: string | null): string | null {
 
 export async function findCandidates(
   evidence: RoundEvidence,
-  opts: { maxBits: number; maxMetres: number; limit: number },
+  opts: { maxBits: number; maxMetres: number; limit: number; ownRounds?: number },
 ): Promise<Candidate[]> {
   const found = new Map<string, Candidate>();
 
   // Same claim, newest first. Rejected rounds are left out: comparing against
   // a photo an officer already refused would only repeat that decision.
+  //
+  // ownRounds limits how many. Zero for an activity whose rounds are each a new
+  // thing, such as a disposal: its earlier rounds are not expected to match, so
+  // comparing with them would only produce noise. A near-identical image from
+  // an earlier round is still found by the image search below.
+  const ownRounds = opts.ownRounds ?? 2;
+  let ownAdded = 0;
   for (const r of [...evidence.earlierRounds].reverse()) {
+    if (ownAdded >= ownRounds) break;
     if (r.status === "REJECTED") continue;
+    ownAdded++;
     found.set(r.roundId, {
       ...r,
       submissionId: evidence.submissionId,

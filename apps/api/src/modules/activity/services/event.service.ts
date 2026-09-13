@@ -6,9 +6,33 @@ import { eq, and, gt, or, isNull, ilike, desc, count, gte, lte, sql } from "driz
 import { ApiError } from "../../../utils/api-response.js";
 import { CreateEventDto, UpdateEventDto, EventSearchQueryDto, CreateEventParticipationDto, verifyParticipation, verifySubmission, CreateSubmissionThreadDto, CreateSubmissionRoundDto, UpdateSubmissionRoundDto, ReviewSubmissionDto } from "@repo/shared";
 import crypto from "crypto";
-import { getRewardModel, entitlementsFor, assessmentDate, getCheckPolicy } from "@repo/shared";
+import { getRewardModel, entitlementsFor, assessmentDate, getCheckPolicy, getApprovalRule, type ApprovalRule, type RoundCheckReport } from "@repo/shared";
 import { recordSubmissionPhoto } from "./photo-hash.service.js";
-import { checkRoundInBackground, findingsForApproval } from "../../verification/verification.service.js";
+import { checkRound, checkRoundInBackground, findingsForApproval } from "../../verification/verification.service.js";
+
+/**
+ * What a household is told when an activity is approved by its published rule
+ * rather than by an officer.
+ *
+ *   approved  every check passed, the round is approved and paid
+ *   pending   something did not pass, or the daily limit was reached: an officer decides
+ *   checking  the checks took longer than the request waits; the answer follows
+ */
+type AutoDecision = {
+  decision: 'approved' | 'pending' | 'checking';
+  credited: number;
+  message: string;
+  thread?: unknown;
+};
+
+/**
+ * How long a submission request waits for its checks before answering
+ * "still checking". Under the app's 45-second request timeout, with room for
+ * the upload round trip.
+ */
+const AUTOMATIC_WAIT_MS = 25_000;
+const OFFICER_WILL_CHECK = 'An officer will check this one. You will see the result here.';
+const STILL_CHECKING = 'Still checking your photo. The result will appear here in a moment.';
 
 /**
  * How long an approved photo keeps a tree's token ACTIVE.
@@ -638,10 +662,132 @@ export class EventService {
             })
           : Promise.resolve();
 
+      // An activity whose published rule is automatic (waste disposal) gets its
+      // answer in this request: the household waits seconds, not a day for an
+      // officer. See getApprovalRule in @repo/shared for why the rule may only
+      // approve and never reject.
+      const rule = getApprovalRule(participationInfo.typeIdentifier, participationInfo.version);
+      if (rule.mode === 'automatic') {
+        const decided = photoRecorded
+          .then(() => checkRound(newRound.id))
+          .then((report) =>
+            this.decideAutomatically({
+              report,
+              rule,
+              accountId,
+              participationId,
+              threadId: submissionThread!.id,
+              roundId: newRound.id,
+              eventId: participationInfo.eventId,
+            }),
+          )
+          .catch((err): AutoDecision => {
+            console.error(`[EventService] automatic decision failed for round ${newRound.id}:`, err?.message);
+            return { decision: 'pending', credited: 0, message: OFFICER_WILL_CHECK };
+          });
+
+        // Waits a bounded time. When the checks are slow the household is told
+        // the answer is on its way, and the run above still finishes and
+        // approves; the round then shows as approved on their next refresh.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const waited = new Promise<AutoDecision>((resolve) => {
+          timer = setTimeout(
+            () => resolve({ decision: 'checking', credited: 0, message: STILL_CHECKING }),
+            AUTOMATIC_WAIT_MS,
+          );
+        });
+        const verdict = await Promise.race([decided, waited]);
+        clearTimeout(timer);
+
+        const { thread, ...shown } = verdict;
+        return { ...(thread ?? submissionThread), verification: shown };
+      }
+
       void photoRecorded.then(() => checkRoundInBackground(newRound.id));
     }
 
-    return submissionThread;
+    return { ...submissionThread, verification: null };
+  }
+
+  /**
+   * Applies an activity's automatic approval rule to a round whose checks have
+   * run. Approves and pays only when every check in the policy passed and the
+   * household is under its daily limit. Everything else leaves the round
+   * PENDING for an officer; nothing here ever rejects.
+   *
+   * The approval itself goes through reviewActivityRound, the same path an
+   * officer's approval takes, so the payment, the no-double-pay guard and the
+   * findings recorded with the decision are identical. It is marked automatic
+   * so an auditor can tell the two apart.
+   */
+  private async decideAutomatically(args: {
+    report: RoundCheckReport;
+    rule: ApprovalRule;
+    accountId: string;
+    participationId: string;
+    threadId: string;
+    roundId: string;
+    eventId: string;
+  }): Promise<AutoDecision> {
+    const { report, rule } = args;
+
+    // Every check must have PASSED. skipped and error are not passes: an
+    // identification that could not run has not said the photo is fine.
+    const notPassed = report.checks.filter((c) => c.finding?.outcome !== 'pass');
+    if (!report.recorded || report.checks.length === 0 || notPassed.length > 0) {
+      console.log(
+        `[EventService] round ${args.roundId} left for an officer: ` +
+          (notPassed.map((c) => `${c.checkId}=${c.finding?.outcome ?? 'none'}`).join(' ') || 'no checks ran'),
+      );
+      return { decision: 'pending', credited: 0, message: OFFICER_WILL_CHECK };
+    }
+
+    if (rule.dailyLimit) {
+      const [row] = (await db.execute(sql`
+        select count(*)::int as n
+          from public.event_submissions s
+          join public.event_participations p on p.id = s.participation_id
+          cross join lateral jsonb_array_elements(s.history) r
+         where p.account_id = ${args.accountId}
+           and r->>'status' = 'APPROVED'
+           and r->'verifierResponse'->>'automatic' = 'true'
+           and (r->>'reviewedAt')::timestamptz >= date_trunc('day', now())
+      `)) as unknown as { n: number }[];
+
+      if ((row?.n ?? 0) >= rule.dailyLimit) {
+        console.log(`[EventService] round ${args.roundId} left for an officer: daily limit ${rule.dailyLimit} reached`);
+        return {
+          decision: 'pending',
+          credited: 0,
+          message: `You have had ${rule.dailyLimit} instant approvals today, the most allowed. An officer will check this one.`,
+        };
+      }
+    }
+
+    // The amount the organiser set for the event, read the same way the
+    // officer's review screen reads it: the first reward in creationData.
+    const [event] = await db.select({ creationData: events.creationData }).from(events).where(eq(events.id, args.eventId));
+    const rewards = ((event?.creationData as any)?.rewards ?? {}) as Record<string, unknown>;
+    const amount = Math.max(0, Math.floor(Number(Object.values(rewards)[0]) || 0));
+
+    const note =
+      amount > 0
+        ? `Verified automatically, every published check passed. ${amount} Rainbow Currency credited.`
+        : 'Verified automatically, every published check passed.';
+
+    const thread = await this.reviewActivityRound(args.participationId, args.threadId, args.roundId, {
+      status: 'APPROVED',
+      note,
+      verifierResponse: { automatic: true, note, coinReward: amount },
+    });
+
+    console.log(`[EventService] round ${args.roundId} approved automatically, ${amount} credited to ${args.accountId}`);
+    return {
+      decision: 'approved',
+      credited: amount,
+      message: amount > 0 ? `${amount} Rainbow Currency has been added to your wallet.` : 'Your photo passed the checks.',
+      thread,
+    };
   }
 
   async updateActivityRound(accountId: string, participationId: string, threadId: string, submissionId: string, data: UpdateSubmissionRoundDto) {

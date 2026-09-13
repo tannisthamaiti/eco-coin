@@ -145,6 +145,10 @@ export function useSubmitActivityRound(participationId: string, threadId: string
     mutationFn: (data: Record<string, any>) => submitActivityRound(participationId, threadId, { accountId: activeProfileId!, data }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: eventKeys.mySubmissions(participationId, activeProfileId || '') });
+      // An automatically approved round pays in the same request, so the
+      // balance and the bell must not keep showing the old amount.
+      queryClient.invalidateQueries({ queryKey: ['my-balance'] });
+      queryClient.invalidateQueries({ queryKey: ['my-transactions'] });
     },
   });
 }

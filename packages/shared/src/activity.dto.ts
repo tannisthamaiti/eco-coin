@@ -303,6 +303,8 @@ export const REVIEW_REASONS = [
   'NOT_A_REGISTRATION',  // the image is not a registration confirmation
   'REGISTRATION_UNREADABLE', // it is one, but the details cannot be read
   'DETAILS_MISMATCH',    // the name or school does not match the participant
+  // Waste disposal. Only reached when a round was not approved automatically.
+  'NOT_WASTE_DISPOSAL',  // the photo does not show waste being disposed of
   'OTHER',
 ] as const;
 
@@ -319,6 +321,7 @@ export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
   NOT_A_REGISTRATION:      'Not a registration',
   REGISTRATION_UNREADABLE: 'Cannot read the details',
   DETAILS_MISMATCH:        'Details do not match',
+  NOT_WASTE_DISPOSAL:      'Not a waste disposal',
   OTHER:          'Something else',
 };
 
@@ -338,6 +341,9 @@ export const REVIEW_REASONS_BY_ACTIVITY: Record<string, readonly ReviewReason[]>
   GREEN_OLYMPIAD: [
     'NOT_A_REGISTRATION', 'REGISTRATION_UNREADABLE', 'DETAILS_MISMATCH',
     'PHOTO_UNCLEAR', 'DUPLICATE', 'OTHER',
+  ],
+  WASTE_DISPOSAL: [
+    'NOT_WASTE_DISPOSAL', 'PHOTO_UNCLEAR', 'WRONG_LOCATION', 'DUPLICATE', 'OTHER',
   ],
 };
 
@@ -378,6 +384,8 @@ export const REVIEW_REASON_FOR_HOUSEHOLD: Record<ReviewReason, string> = {
     'The registration details could not be read. Please send a clearer screenshot showing the full page.',
   DETAILS_MISMATCH:
     'The name or school on the registration did not match your details. Please check and send again.',
+  NOT_WASTE_DISPOSAL:
+    'The photo did not show waste going into a bin or to a collection point. Please take a photo while you dispose of it.',
   OTHER:
     'Your officer has explained the problem in the note below.',
 };

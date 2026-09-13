@@ -19,9 +19,13 @@
  * settings. That is the same pattern as the policy engine in the document's
  * section 3.1: one runner, one policy document per activity.
  *
- * A CHECK NEVER DECIDES. It produces a finding for the officer. A check that
- * approved on its own would make the team's code a hidden approval layer,
- * which the document's section 5 rules out.
+ * A CHECK NEVER DECIDES. It produces a finding. For most activities an officer
+ * decides. For an activity whose published approval rule is automatic (see
+ * getApprovalRule below), the rule decides, and only in one direction: every
+ * check passed, so the round is approved. A failed, skipped or broken check
+ * never rejects anyone; it sends the round to an officer. That keeps the
+ * document's section 5 true: the rule is public, it applies to every household
+ * the same way, and no hidden judgement can refuse a claim.
  */
 
 export type EvidenceKind = 'photo' | 'video' | 'document';
@@ -80,14 +84,18 @@ export const CHECKS = {
   },
   'match.similarity': {
     id: 'match.similarity',
-    version: '1.0.0',
+    // 1.1.0: an activity can limit how many of the claim's own earlier rounds
+    // are compared (ownRounds). Waste disposal sets it to 0, because each round
+    // is a new disposal rather than the same thing photographed again.
+    version: '1.1.0',
     label: 'Seen before?',
     description:
       'Finds earlier submissions that could show the same thing: earlier rounds of the ' +
       'same claim, anything submitted nearby, and near-identical images. Each pair goes ' +
       'to a vision model on Cerebras with what Pl@ntNet or the model identified in each, ' +
       'and the distance and time between them. Flags a claim that may not match its own ' +
-      "earlier rounds, or may match someone else's.",
+      "earlier rounds, or may match someone else's. An activity whose rounds are each " +
+      'a new thing can switch off the comparison with its own earlier rounds.',
     accepts: ['photo', 'video'],
     // Two saplings in one yard look alike, and a household plants several.
     conclusive: false,
@@ -143,6 +151,24 @@ const CHECK_POLICIES: Record<string, PolicyEntry[]> = {
     },
   ],
 
+  // Approved automatically when both pass (see APPROVAL_RULES), so both have to
+  // be able to answer quickly and neither may be skipped silently.
+  WASTE_DISPOSAL_0_1: [
+    // Higher bar than for trees. A pass here releases money without an
+    // officer, so a vague "maybe" must go to a person instead.
+    { check: 'vision.identify', onFail: 'flag', params: { subject: 'waste disposal', minScore: 0.5 } },
+    // Image re-use only. No place search: many households use the same bin, so
+    // "photographed at the same spot" is normal, not suspicious. No comparison
+    // with the household's own earlier rounds either: every round is a new
+    // disposal, and two photos of the same bin on different days look alike.
+    // A near-identical image, from anyone, is what still gets caught.
+    {
+      check: 'match.similarity',
+      onFail: 'flag',
+      params: { subject: 'waste disposal', maxBits: 5, maxMetres: 0, maxCandidates: 3, ownRounds: 0 },
+    },
+  ],
+
   // Garbage detection is not built as an activity yet. Its policy is published
   // now because it needs no new checks: the same three components with a
   // different subject. When the activity is created with this identifier and
@@ -176,6 +202,37 @@ export function checkPolicyKeys(): string[] {
 }
 
 /**
+ * Who approves a round.
+ *
+ *   officer    every round waits for an officer. The default.
+ *   automatic  a round is approved the moment every check in the activity's
+ *              policy passes, and its reward is paid. Anything else, a failed
+ *              check, a skipped one, one that broke, or a household over the
+ *              daily limit, leaves the round for an officer. It never rejects.
+ */
+export type ApprovalRule = {
+  mode: 'officer' | 'automatic';
+  /**
+   * Automatic approvals per household per day (UTC). Past it, rounds wait for
+   * an officer again. A cap on how much a fault in a model, or a household
+   * that has found a way past the checks, can pay out before a person looks.
+   */
+  dailyLimit?: number;
+};
+
+const APPROVAL_RULES: Record<string, ApprovalRule> = {
+  // A disposal happens in a moment and is worth a small sum, so a household
+  // should not wait a day for an officer. Three a day covers an honest
+  // household's real disposals and bounds the rest.
+  WASTE_DISPOSAL_0_1: { mode: 'automatic', dailyLimit: 3 },
+};
+
+export function getApprovalRule(typeIdentifier: string, version: string): ApprovalRule {
+  const key = `${typeIdentifier}_${version.replace(/\./g, '_')}`;
+  return APPROVAL_RULES[key] ?? { mode: 'officer' };
+}
+
+/**
  * Problems with the published policies. Empty when they are sound.
  *
  * The API refuses to start while this returns anything, so a policy that lets
@@ -197,6 +254,17 @@ export function policyProblems(): string[] {
       if (entry.onFail === 'block' && !def.conclusive) {
         problems.push(`${key}: "${entry.check}" is not conclusive, so it may only flag, never block`);
       }
+    }
+  }
+
+  for (const [key, rule] of Object.entries(APPROVAL_RULES)) {
+    if (rule.mode !== 'automatic') continue;
+    // Automatic approval with nothing checked would pay for any photo at all.
+    if (!(CHECK_POLICIES[key]?.length)) {
+      problems.push(`${key}: automatic approval needs at least one check to pass`);
+    }
+    if (!rule.dailyLimit || rule.dailyLimit < 1) {
+      problems.push(`${key}: automatic approval needs a daily limit`);
     }
   }
   return problems;

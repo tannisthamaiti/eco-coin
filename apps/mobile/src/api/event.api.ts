@@ -90,7 +90,15 @@ export const createSubmissionThread = async (participationId: string, data: { ac
 };
 
 export const submitActivityRound = async (participationId: string, threadId: string, data: CreateSubmissionRoundDto): Promise<{ data: EventSubmissionThreadDto }> => {
-  const response = await apiClient.post<{ data: EventSubmissionThreadDto }>(`/activities/participations/my/${participationId}/submissions/${threadId}/rounds`, data);
+  // 45 seconds, not the client's default 10. An activity approved automatically
+  // (waste disposal) answers after its checks run, and the server waits up to
+  // 25 seconds for them. Timing out first would show a failure for a round that
+  // was in fact stored and possibly already paid.
+  const response = await apiClient.post<{ data: EventSubmissionThreadDto }>(
+    `/activities/participations/my/${participationId}/submissions/${threadId}/rounds`,
+    data,
+    { timeout: 45_000 },
+  );
   return response.data;
 };
 

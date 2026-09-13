@@ -37,6 +37,10 @@ const REWARD_MODELS: Record<string, RewardModel> = {
   // again, so a token -- which exists to be kept up -- would be meaningless,
   // and it must not appear under "My trees" because it is not a tree.
   GREEN_OLYMPIAD: { currency: true, tokens: false },
+
+  // A disposal is done the moment it happens. Nothing to keep alive, so no
+  // token, and paid in currency straight away when its checks pass.
+  WASTE_DISPOSAL: { currency: true, tokens: false },
 };
 
 /**
