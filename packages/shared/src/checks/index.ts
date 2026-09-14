@@ -8,14 +8,15 @@
  * activity runs it, and what a failure does. The code behind each check lives
  * in the API, and the API refuses to start unless the two agree.
  *
- * THREE COMPONENTS, REUSED BY EVERY ACTIVITY
+ * FOUR COMPONENTS, REUSED BY EVERY ACTIVITY
  *
  *   media.video       is it a real 30-second video
  *   vision.identify   what is in the picture: a tree, rubbish, anything
  *   match.similarity  has this been seen before, or does it match its own past
+ *   match.growth      has it grown since the last approved round
  *
  * None of them knows about trees. The subject is a parameter, so tree
- * plantation and garbage detection run the same three checks with different
+ * plantation and garbage detection run the same checks with different
  * settings. That is the same pattern as the policy engine in the document's
  * section 3.1: one runner, one policy document per activity.
  *
@@ -100,6 +101,22 @@ export const CHECKS = {
     // Two saplings in one yard look alike, and a household plants several.
     conclusive: false,
   },
+  'match.growth': {
+    id: 'match.growth',
+    version: '1.0.0',
+    label: 'Grown since last time?',
+    description:
+      'Compares frames from this video with frames from the last approved round of the ' +
+      'same claim. A vision model on Cerebras judges whether the subject looks bigger, ' +
+      'about the same, or smaller, sizing it against things in the background that do ' +
+      'not grow, such as a wall, fence, pot or door. It gives a comparison, not ' +
+      'measurements, and says when it cannot tell. Flags a subject that looks smaller, ' +
+      'or shows no visible growth over a long period.',
+    accepts: ['photo', 'video'],
+    // Phone videos are shot from different distances and angles, so size is
+    // judged, not measured. A model's opinion, never proof.
+    conclusive: false,
+  },
 } as const satisfies Record<string, CheckDefinition>;
 
 export type CheckId = keyof typeof CHECKS;
@@ -123,7 +140,7 @@ export type PolicyEntry = {
 const CHECK_POLICIES: Record<string, PolicyEntry[]> = {
   TREE_PLANTATION_0_1: [
     // Every tree round is a 30-second video, with no photo. This measures it
-    // and saves the four frames the next two checks look at instead of a photo.
+    // and saves the four frames the next checks look at instead of a photo.
     // A round sent by an older app with only a photo is still checked, and
     // this reports it as skipped.
     { check: 'media.video', onFail: 'flag', params: { seconds: 30, toleranceSeconds: 2, frames: 4 } },
@@ -139,6 +156,14 @@ const CHECK_POLICIES: Record<string, PolicyEntry[]> = {
       check: 'match.similarity',
       onFail: 'flag',
       params: { subject: 'tree', maxBits: 5, maxMetres: 25, maxCandidates: 3 },
+    },
+    // Two frames from each round keep the model call small. "No visible
+    // growth" is only flagged after 90 days, the upkeep window: a sapling can
+    // look unchanged for weeks, and a test round minutes apart always will.
+    {
+      check: 'match.growth',
+      onFail: 'flag',
+      params: { subject: 'tree', framesPerRound: 2, flagNoGrowthAfterDays: 90 },
     },
   ],
 
@@ -172,9 +197,9 @@ const CHECK_POLICIES: Record<string, PolicyEntry[]> = {
   ],
 
   // Garbage detection is not built as an activity yet. Its policy is published
-  // now because it needs no new checks: the same three components with a
-  // different subject. When the activity is created with this identifier and
-  // version, it inherits these checks without any change to the API.
+  // now because it needs no new checks: the same components with a different
+  // subject. When the activity is created with this identifier and version, it
+  // inherits these checks without any change to the API.
   GARBAGE_DETECTION_0_1: [
     { check: 'media.video', onFail: 'flag', params: { seconds: 30, toleranceSeconds: 2, frames: 4 } },
     { check: 'vision.identify', onFail: 'flag', params: { subject: 'garbage', minScore: 0.3 } },

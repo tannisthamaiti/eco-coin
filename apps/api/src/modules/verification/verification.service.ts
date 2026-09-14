@@ -16,6 +16,7 @@ import { fetchPhoto } from "../activity/services/photo-hash.service.js";
 import { videoCheck } from "./checks/video.check.js";
 import { identifyCheck } from "./checks/identify.check.js";
 import { similarityCheck } from "./checks/similarity.check.js";
+import { growthCheck } from "./checks/growth.check.js";
 
 /**
  * Runs the published checks for a round and keeps what they found.
@@ -25,7 +26,7 @@ import { similarityCheck } from "./checks/similarity.check.js";
  * officer sees the answer that existed when they decided, not a recomputation.
  */
 const IMPLEMENTATIONS = new Map<string, CheckImplementation>(
-  [videoCheck, identifyCheck, similarityCheck].map((c) => [c.id, c]),
+  [videoCheck, identifyCheck, similarityCheck, growthCheck].map((c) => [c.id, c]),
 );
 
 // Refuse to start on an unsound policy. A policy that lets a model block a
