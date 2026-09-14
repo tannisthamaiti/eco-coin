@@ -122,8 +122,10 @@ export type PolicyEntry = {
  */
 const CHECK_POLICIES: Record<string, PolicyEntry[]> = {
   TREE_PLANTATION_0_1: [
-    // Only runs when the household attached a video. The video is optional,
-    // so its absence is "skipped", never a failure.
+    // Every tree round is a 30-second video, with no photo. This measures it
+    // and saves the four frames the next two checks look at instead of a photo.
+    // A round sent by an older app with only a photo is still checked, and
+    // this reports it as skipped.
     { check: 'media.video', onFail: 'flag', params: { seconds: 30, toleranceSeconds: 2, frames: 4 } },
     // A low bar on purpose. Pl@ntNet scores species, not "is this a plant",
     // and a sapling in a grow bag rarely scores high as any species. Its

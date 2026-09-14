@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, TouchableOpacity, TextInput, Image, ActivityIndicator, Alert } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator } from 'react-native';
 import { Text } from '../Text';
 import { colors, theme } from '../../styles/theme';
 import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { VideoRecorder30s } from '../VideoRecorder30s';
 
@@ -12,65 +11,18 @@ interface Props {
   onChange: (key: string, value: any) => void;
 }
 
+/**
+ * A tree round: a 30-second video and where it was taken.
+ *
+ * VIDEO ONLY, NO PHOTO. A slow walk round the tree shows far more of it than
+ * one still, and the verification checks take their own frames from the video
+ * to identify the tree and compare it with earlier rounds. Asking for a photo
+ * as well only added a step for the household.
+ */
 export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
   const [isLocating, setIsLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [recorderOpen, setRecorderOpen] = useState(false);
-
-  const takePhoto = () => {
-    Alert.alert(
-      "Upload Photo",
-      "Choose photo source",
-      [
-        {
-          text: "Camera",
-          onPress: async () => {
-            try {
-              const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
-              if (permissionResult.granted === false) {
-                Alert.alert("Error", "Camera permissions not granted.");
-                return;
-              }
-              const result = await ImagePicker.launchCameraAsync({
-                allowsEditing: true,
-                aspect: [4, 3],
-                quality: 0.7,
-                base64: true,
-              });
-              if (!result.canceled) {
-                onChange('photoUrl', result.assets[0].uri);
-                onChange('photoBase64', result.assets[0].base64);
-              }
-            } catch (err) {
-              Alert.alert("Camera Error", "Camera is not available (e.g. on emulator). Please use Gallery instead.");
-            }
-          }
-        },
-        {
-          text: "Gallery",
-          onPress: async () => {
-            const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-            if (permissionResult.granted === false) {
-              Alert.alert("Error", "Gallery permissions not granted.");
-              return;
-            }
-            const result = await ImagePicker.launchImageLibraryAsync({
-              mediaTypes: ImagePicker.MediaTypeOptions.Images,
-              allowsEditing: true,
-              aspect: [4, 3],
-              quality: 0.7,
-              base64: true,
-            });
-            if (!result.canceled) {
-              onChange('photoUrl', result.assets[0].uri);
-              onChange('photoBase64', result.assets[0].base64);
-            }
-          }
-        },
-        { text: "Cancel", style: "cancel" }
-      ]
-    );
-  };
 
   const getLocation = async () => {
     setIsLocating(true);
@@ -104,38 +56,11 @@ export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
 
   return (
     <View style={styles.container}>
-      {/* Photo */}
+      {/* 30-second video, required */}
       <View style={styles.fieldContainer}>
-        <Text variant="subheading" color="text" style={styles.fieldLabel}>Tree Photo *</Text>
-        <Text variant="small" color="textSecondary" style={styles.fieldDesc}>Upload a clear photo of the planted tree.</Text>
-
-        {data.photoUrl ? (
-          <View style={styles.imagePreview}>
-            <Image source={{ uri: data.photoUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-            <TouchableOpacity
-              style={styles.closeBtn}
-              onPress={() => onChange('photoUrl', undefined)}
-            >
-              <Ionicons name="close" size={20} color={colors.white} />
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <TouchableOpacity
-            style={styles.fileButton}
-            onPress={takePhoto}
-          >
-            <Ionicons name="camera-outline" size={32} color={colors.primary} style={{ marginBottom: 8 }} />
-            <Text variant="paragraph" color="primary" style={{ fontWeight: '600' }}>Open Camera</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-
-      {/* 30-second video. Optional, so a household with a weak connection can
-          still submit with the photo alone. */}
-      <View style={styles.fieldContainer}>
-        <Text variant="subheading" color="text" style={styles.fieldLabel}>30-second video</Text>
+        <Text variant="subheading" color="text" style={styles.fieldLabel}>30-second video *</Text>
         <Text variant="small" color="textSecondary" style={styles.fieldDesc}>
-          Optional. Walk slowly around the tree. The camera stops by itself.
+          Walk slowly around the tree. The camera stops by itself after 30 seconds.
         </Text>
 
         {data.videoUri ? (
@@ -143,8 +68,15 @@ export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
             <Ionicons name="checkmark-circle" size={28} color={colors.success} />
             <Text variant="paragraph" color="text" style={{ flex: 1, fontWeight: '600' }}>Video recorded</Text>
             <TouchableOpacity
+              onPress={() => setRecorderOpen(true)}
+              style={styles.videoAction}
+              accessibilityLabel="Record the video again"
+            >
+              <Ionicons name="refresh" size={22} color={colors.primary} />
+            </TouchableOpacity>
+            <TouchableOpacity
               onPress={() => onChange('videoUri', undefined)}
-              style={styles.videoRemove}
+              style={styles.videoAction}
               accessibilityLabel="Remove video"
             >
               <Ionicons name="trash-outline" size={22} color={colors.error} />
@@ -152,7 +84,7 @@ export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
           </View>
         ) : (
           <TouchableOpacity style={styles.fileButton} onPress={() => setRecorderOpen(true)}>
-            <Ionicons name="videocam-outline" size={32} color={colors.primary} style={{ marginBottom: 8 }} />
+            <Ionicons name="videocam-outline" size={36} color={colors.primary} style={{ marginBottom: 8 }} />
             <Text variant="paragraph" color="primary" style={{ fontWeight: '600' }}>Record 30 seconds</Text>
           </TouchableOpacity>
         )}
@@ -228,24 +160,9 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     borderWidth: 2,
     backgroundColor: '#F0FDF4',
-    padding: 24,
+    padding: 28,
     alignItems: 'center',
     borderRadius: theme.borderRadius.md
-  },
-  imagePreview: {
-    position: 'relative',
-    width: '100%',
-    height: 200,
-    borderRadius: theme.borderRadius.md,
-    overflow: 'hidden'
-  },
-  closeBtn: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    padding: 8,
-    borderRadius: 20
   },
   videoDone: {
     flexDirection: 'row',
@@ -257,5 +174,5 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  videoRemove: { padding: 6 },
+  videoAction: { padding: 6 },
 });

@@ -82,18 +82,14 @@ export const TreePlantationVersion0_1 = {
   // What the User fills out for each verification round/submission.
   submissionSchema: {
     type: "object",
-    required: ["photoUrl", "latitude", "longitude"],
+    // A video, not a photo: a slow walk round the tree shows more of it than
+    // one still, and the verification checks take their frames from it.
+    required: ["videoUrl", "latitude", "longitude"],
     properties: {
-      photoUrl: {
-        type: "string",
-        title: "Tree Photo",
-        description: "Upload a clear photo of the planted tree.",
-        meta: { requiresCamera: true }
-      },
       videoUrl: {
         type: "string",
         title: "30-second video",
-        description: "Optional. Walk slowly around the tree while the camera records.",
+        description: "Walk slowly around the tree while the camera records.",
         meta: { requiresVideo: true, seconds: 30 }
       },
       latitude: {

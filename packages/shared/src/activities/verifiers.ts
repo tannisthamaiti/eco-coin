@@ -164,23 +164,29 @@ export const verifyParticipation = (
 // Submission Verifiers
 // -------------------------------------------------------------
 const treePlantationV0_1SubmissionVerifier: SubmissionVerifierFn = async (participationData, existingHistory, newSubmission) => {
-  // Validate basic submission schema requirements
-  if (!newSubmission.photoUrl || !newSubmission.latitude || !newSubmission.longitude) {
-    return { isValid: false, assignedStatus: 'REJECTED', message: 'Missing required fields: photoUrl, latitude, or longitude.' };
+  // A 30-second video and the location. The photo was dropped: a slow walk
+  // round the tree shows more of it than one still, and the verification checks
+  // take their frames from the video.
+  if (
+    typeof newSubmission.videoUrl !== 'string' || !newSubmission.videoUrl ||
+    !newSubmission.latitude || !newSubmission.longitude
+  ) {
+    return {
+      isValid: false,
+      assignedStatus: 'REJECTED',
+      // An older app still offers a photo instead, so the message says what to
+      // do rather than naming a missing field.
+      message: 'Please record the 30-second video of your tree and fetch your location. If the app only offers a photo, please update it.',
+    };
   }
 
-  // Create sanitized payload
+  // Only the video's URL is kept. Its length is measured by the video check,
+  // never trusted from the client. A photo sent by an older app is not stored.
   const sanitizedData = {
-    photoUrl: newSubmission.photoUrl,
+    videoUrl: newSubmission.videoUrl,
     latitude: newSubmission.latitude,
     longitude: newSubmission.longitude,
     notes: newSubmission.notes || '',
-    // The optional 30-second video. Only its URL is kept; nothing about its
-    // length is trusted from the client, since the video check downloads and
-    // measures it.
-    ...(typeof newSubmission.videoUrl === 'string' && newSubmission.videoUrl
-      ? { videoUrl: newSubmission.videoUrl }
-      : {}),
   };
 
   // Basic logic: If there are previous rounds, ensure they aren't submitting too frequently.

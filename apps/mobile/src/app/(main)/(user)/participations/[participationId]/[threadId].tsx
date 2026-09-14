@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, Alert, Image, Modal, ScrollView } from 'react-native';
+import { View, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, Alert, Image, Modal, ScrollView, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -49,9 +49,10 @@ export default function ParticipationThreadScreen() {
 
   const handleNewSubmission = async () => {
     // Basic required field validation based on the custom form
+    // Trees are a 30-second video now, with no photo.
     if (typeIdentifier === 'TREE_PLANTATION') {
-      if (!formData.photoUrl || !formData.latitude || !formData.longitude) {
-        Alert.alert("Missing Fields", "Please provide a photo and fetch your location.");
+      if (!formData.videoUri || !formData.latitude || !formData.longitude) {
+        Alert.alert("Missing Fields", "Please record the 30-second video and fetch your location.");
         return;
       }
     }
@@ -217,10 +218,26 @@ export default function ParticipationThreadScreen() {
                       </TouchableOpacity>
                     )}
                     
+                    {/* The 30-second video, opened in the phone's own player so
+                        this screen needs no video module. */}
+                    {item.data?.videoUrl && (
+                      <TouchableOpacity
+                        onPress={() => Linking.openURL(item.data.videoUrl)}
+                        accessibilityLabel="Play the 30-second video"
+                        style={{
+                          height: 140, borderRadius: 12, marginBottom: 8,
+                          backgroundColor: '#1F2937', alignItems: 'center', justifyContent: 'center', gap: 6,
+                        }}
+                      >
+                        <Ionicons name="play-circle" size={44} color={colors.white} />
+                        <Text variant="small" style={{ color: colors.white, fontWeight: '600' }}>30-second video</Text>
+                      </TouchableOpacity>
+                    )}
+
                     {/* Render text details */}
                     <View style={styles.dataBox}>
                       {Object.entries(item.data).map(([k, v]) => {
-                        if (k === 'photoUrl') return null; // Already rendered as image
+                        if (k === 'photoUrl' || k === 'videoUrl') return null; // Already shown above
                         return (
                           <Text key={k} variant="small" color="text" style={{ marginBottom: 2 }}>
                             <Text style={{ fontWeight: 'bold' }}>{k}: </Text>
