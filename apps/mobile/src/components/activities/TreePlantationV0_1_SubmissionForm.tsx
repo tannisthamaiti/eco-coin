@@ -13,13 +13,14 @@ interface Props {
 }
 
 /**
- * The largest file Storage accepts. The video bucket allows 200 MB, but the
- * Supabase project caps every upload at 50 MB: a 68.7 MB test file was refused
- * with 413 "Payload too large". Checked before uploading, so a household is told
- * at once rather than after sending the whole file on a slow connection.
- * Raise this only after raising the project's upload limit in Supabase.
+ * The largest file Storage accepts. Two limits apply and both are 200 MB: the
+ * video bucket's, and the Supabase project's upload limit (Storage > Settings),
+ * which was 50 MB until 15 September 2026 and refused a 68.7 MB test file with
+ * 413 "Payload too large". Checked before uploading, so a household is told at
+ * once rather than after sending the whole file on a slow connection. Keep this
+ * in step with both limits.
  */
-const MAX_UPLOAD_MB = 50;
+const MAX_UPLOAD_MB = 200;
 
 /**
  * A tree round: a 30-second video and where it was taken.
