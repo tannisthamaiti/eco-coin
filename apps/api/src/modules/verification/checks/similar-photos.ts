@@ -11,8 +11,9 @@ import type { RoundEvidence, RoundRef } from "../check.js";
  *                one that does not may be a different tree photographed.
  *   same image   a near-identical perceptual hash, from anywhere. The same
  *                picture re-sent, whoever sent it.
- *   same place   anything submitted within the policy's distance, photo or
- *                video. A new photo of someone else's tree.
+ *   same place   anything from the same activity submitted within the
+ *                policy's distance, photo or video. A new photo of someone
+ *                else's tree.
  */
 export type Candidate = RoundRef & {
   submissionId: string;
@@ -132,8 +133,12 @@ export async function findCandidates(
     }
   }
 
-  // Same place, across photo and video rounds of every claim. A bounding box
-  // narrows the rows before the exact distance is worked out.
+  // Same place, across photo and video rounds of every claim OF THE SAME
+  // ACTIVITY. Measured on a live claim: a household's waste disposal photo,
+  // taken at the same spot minutes before its tree video, was put beside the
+  // tree as a lookalike. Different activities at one address are normal, not
+  // suspicious. A re-used image across activities is still caught by the image
+  // search above. A bounding box narrows the rows before the exact distance.
   if (opts.maxMetres > 0 && evidence.latitude !== null && evidence.longitude !== null) {
     const dLat = (opts.maxMetres / 111_000) * 1.2;
     const dLng = dLat / Math.max(0.2, Math.cos((evidence.latitude * Math.PI) / 180));
@@ -145,9 +150,13 @@ export async function findCandidates(
         select s.id as submission_id, p.account_id, u.name as user_name, r
           from public.event_submissions s
           join public.event_participations p on p.id = s.participation_id
+          join public.events e on e.id = p.event_id
+          join public.activity_versions v on v.id = e.activity_version_id
+          join public.activity_types t on t.id = v.activity_type_id
           left join public.users u on u.id = p.user_id
           cross join lateral jsonb_array_elements(s.history) r
          where s.id <> ${evidence.submissionId}::uuid
+           and t.type_identifier = ${evidence.typeIdentifier}
            and r->'data'->>'latitude'  ~ '^-?[0-9]+(\\.[0-9]+)?$'
            and r->'data'->>'longitude' ~ '^-?[0-9]+(\\.[0-9]+)?$'
            and coalesce(r->>'status', '') <> 'REJECTED'

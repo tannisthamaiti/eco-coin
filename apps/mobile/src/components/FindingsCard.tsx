@@ -45,6 +45,17 @@ export function FindingsCard({ roundId }: { roundId: string }) {
     return <Line icon="help-circle-outline" color={colors.textSecondary} text="No checks are set for this activity." />;
   }
 
+  // What the identification named, first and plainly. It is one row among
+  // several below and on a phone it scrolls out of sight, and "what is this
+  // plant" is the first question an officer asks.
+  const identified = report.checks.find((c) => c.checkId === 'vision.identify')?.finding?.data as any;
+  const topLabel = Array.isArray(identified?.labels) ? identified.labels[0] : null;
+  const identifiedName: string | null = topLabel?.name
+    ? topLabel.scientificName && !String(topLabel.name).includes(topLabel.scientificName)
+      ? `${topLabel.name} (${topLabel.scientificName})`
+      : topLabel.name
+    : null;
+
   const flagged = report.checks.filter((c) => c.finding?.outcome === 'fail').length;
   const notRun = report.checks.filter(
     (c) => !c.finding || c.finding.outcome === 'skipped' || c.finding.outcome === 'error',
@@ -64,6 +75,16 @@ export function FindingsCard({ roundId }: { roundId: string }) {
           {!report.running && notRun > 0 ? ` · ${notRun} not run` : ''}
         </Text>
       </View>
+
+      {identifiedName && (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 5, marginBottom: 6 }}>
+          <Ionicons name="eye-outline" size={14} color={colors.text} style={{ marginTop: 1 }} />
+          <Text variant="small" style={{ flex: 1, fontSize: 12, color: colors.text }}>
+            <Text style={{ fontWeight: '700' }}>Looks like: </Text>
+            {identifiedName}
+          </Text>
+        </View>
+      )}
 
       {report.checks.map((check) => (
         <CheckRow key={check.checkId} check={check} />

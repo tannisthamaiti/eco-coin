@@ -71,7 +71,9 @@ export const CHECKS = {
     id: 'vision.identify',
     // 1.1.0: when the subject is absent, the vision model also names what the
     // photo shows. 1.0.0 said only "not recognised".
-    version: '1.1.0',
+    // 1.2.0: the vision model also gives the Latin name of each plant it names,
+    // so a reviewer sees the species, not only "a leafy plant".
+    version: '1.2.0',
     label: 'What is in the picture',
     description:
       'Identifies the subject in the photo, or in frames from the video. Trees go to ' +
@@ -89,11 +91,14 @@ export const CHECKS = {
     // 1.1.0: an activity can limit how many of the claim's own earlier rounds
     // are compared (ownRounds). Waste disposal sets it to 0, because each round
     // is a new disposal rather than the same thing photographed again.
-    version: '1.1.0',
+    // 1.2.0: the nearby search only looks at the same activity. A household's
+    // waste photo from the same spot was being compared with its tree.
+    version: '1.2.0',
     label: 'Seen before?',
     description:
       'Finds earlier submissions that could show the same thing: earlier rounds of the ' +
-      'same claim, anything submitted nearby, and near-identical images. Each pair goes ' +
+      'same claim, anything from the same activity submitted nearby, and near-identical ' +
+      'images from any activity. Each pair goes ' +
       'to a vision model on Cerebras with what Pl@ntNet or the model identified in each, ' +
       'and the distance and time between them. Flags a claim that may not match its own ' +
       "earlier rounds, or may match someone else's. An activity whose rounds are each " +

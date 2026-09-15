@@ -54,7 +54,11 @@ export const identifyCheck: CheckImplementation = {
       // Pl@ntNet only says no. The vision model also names what the photo does
       // show, which tells a reviewer far more: a fern in a hanging basket reads
       // very differently from a blank wall.
-      const shows = byPlantnet ? "" : identification.labels.map((l) => l.name).join(", ");
+      const shows = byPlantnet
+        ? ""
+        : identification.labels
+            .map((l) => (l.scientificName && !l.name.includes(l.scientificName) ? `${l.name} (${l.scientificName})` : l.name))
+            .join(", ");
       return {
         outcome: "fail",
         score: 0,

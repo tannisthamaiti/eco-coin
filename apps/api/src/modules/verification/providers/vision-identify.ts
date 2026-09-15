@@ -32,7 +32,7 @@ export async function identifyWithVision(images: Buffer[], subject: string): Pro
 
   const { value, model } = await cerebrasJson<{
     present?: boolean;
-    labels?: { name?: string; score?: number }[];
+    labels?: { name?: string; scientificName?: string | null; score?: number }[];
   }>({
     system:
       "You check photos submitted to an ecological verification programme in India. " +
@@ -44,20 +44,33 @@ export async function identifyWithVision(images: Buffer[], subject: string): Pro
         // absent. Measured on the first live run: asked only for a tree, the
         // model saw a hanging fern, answered present=false with no labels, and
         // the reviewer was told nothing about what the photo actually showed.
+        // scientificName asked for separately. Measured on a live claim: the
+        // model named "potato plant (Solanum tuberosum)" inside the name for one
+        // round and only "leafy nightshade bush" for the next, so the species
+        // was there or not by chance. A field of its own is asked for every time.
         text:
           `The images are from one submission. Decide whether they show ${lookFor} ` +
-          'Reply only with JSON: {"present": true or false, "labels": [{"name": "<what you see>", "score": <confidence from 0 to 1>}]}. ' +
+          'Reply only with JSON: {"present": true or false, "labels": [{"name": "<what you see>", "scientificName": "<Latin name or null>", "score": <confidence from 0 to 1>}]}. ' +
           '"present" is only about that question. "labels" always names the main things actually visible, ' +
-          "at most three, best first, even when present is false, so a reviewer can see what the photo shows instead.",
+          "at most three, best first, even when present is false, so a reviewer can see what the photo shows instead. " +
+          "For any plant or tree, name the most likely species in plain words and give its Latin name in scientificName, " +
+          "as precisely as the images allow, even when it is not the subject asked about. Use null for things that are not living plants, " +
+          "or when the species cannot be told.",
       },
       ...images.slice(0, 3).map((jpeg) => ({ type: "image" as const, jpeg })),
     ],
   });
 
   const labels = (value.labels ?? [])
-    .filter((l): l is { name: string; score?: number } => typeof l?.name === "string" && l.name.trim() !== "")
+    .filter((l): l is { name: string; scientificName?: string | null; score?: number } => typeof l?.name === "string" && l.name.trim() !== "")
     .slice(0, 3)
-    .map((l) => ({ name: l.name.trim(), scientificName: null, score: clamp01(l.score) }));
+    .map((l) => ({
+      name: l.name.trim(),
+      scientificName: typeof l.scientificName === "string" && l.scientificName.trim() && l.scientificName.trim().toLowerCase() !== "null"
+        ? l.scientificName.trim()
+        : null,
+      score: clamp01(l.score),
+    }));
 
   return {
     provider: "cerebras",
