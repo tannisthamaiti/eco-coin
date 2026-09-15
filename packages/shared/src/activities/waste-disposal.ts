@@ -110,6 +110,11 @@ export const WasteDisposalVersion0_1 = {
         description: 'Taken in the app, or chosen from the phone.',
         enum: ['camera', 'uploaded'],
       },
+      photoTakenAt: {
+        type: 'string',
+        title: 'When a chosen photo was taken',
+        description: 'Read from the photo on the phone. Checked by the photo date check.',
+      },
       latitude: {
         type: 'number',
         title: 'Latitude',

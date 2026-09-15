@@ -8,9 +8,10 @@
  * activity runs it, and what a failure does. The code behind each check lives
  * in the API, and the API refuses to start unless the two agree.
  *
- * FOUR COMPONENTS, REUSED BY EVERY ACTIVITY
+ * FIVE COMPONENTS, REUSED BY EVERY ACTIVITY
  *
  *   media.video       is it a real 30-second video
+ *   media.photoDate   was the photo taken recently, by the date saved in it
  *   vision.identify   what is in the picture: a tree, rubbish, anything
  *   match.similarity  has this been seen before, or does it match its own past
  *   match.growth      has it grown since the last approved round
@@ -117,6 +118,22 @@ export const CHECKS = {
     // judged, not measured. A model's opinion, never proof.
     conclusive: false,
   },
+  'media.photoDate': {
+    id: 'media.photoDate',
+    version: '1.0.0',
+    label: 'Taken recently?',
+    description:
+      'Reads the date the phone saved in the photo and checks it was taken within the ' +
+      'allowed hours before the round was sent. The date is read from the stored photo, ' +
+      'or, when the file has none, from the original on the phone before it was ' +
+      'compressed. A photo chosen from the gallery with no date, as is usual for ' +
+      'screenshots and downloaded or forwarded images, is flagged. A photo taken with ' +
+      "the app's camera passes when it has no date, because it was taken while sending.",
+    accepts: ['photo'],
+    // A photo's date can be edited, and honest photos often carry none, so a
+    // failure is a reason for an officer to look, not proof of anything.
+    conclusive: false,
+  },
 } as const satisfies Record<string, CheckDefinition>;
 
 export type CheckId = keyof typeof CHECKS;
@@ -178,9 +195,15 @@ const CHECK_POLICIES: Record<string, PolicyEntry[]> = {
     },
   ],
 
-  // Approved automatically when both pass (see APPROVAL_RULES), so both have to
-  // be able to answer quickly and neither may be skipped silently.
+  // Approved automatically when every one passes (see APPROVAL_RULES), so each
+  // has to be able to answer quickly and none may be skipped silently.
   WASTE_DISPOSAL_0_1: [
+    // First, because it is cheap and a photo can now come from the gallery. An
+    // old photo, or one with no date, is not paid at once; it goes to an
+    // officer. 24 hours allows a disposal photographed in the evening and sent
+    // the next morning. The time zone is used only for a photo that records a
+    // time but not its zone, and this activity runs in India.
+    { check: 'media.photoDate', onFail: 'flag', params: { maxAgeHours: 24, timezone: '+05:30' } },
     // Higher bar than for trees. A pass here releases money without an
     // officer, so a vague "maybe" must go to a person instead.
     { check: 'vision.identify', onFail: 'flag', params: { subject: 'waste disposal', minScore: 0.5 } },

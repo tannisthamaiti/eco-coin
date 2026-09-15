@@ -28,6 +28,10 @@ export type RoundEvidence = RoundRef & {
   photoRecorded: boolean;
   /** True when that row carries a perceptual hash. */
   hashed: boolean;
+  /** How the app says the photo was made: "camera", or "uploaded" from the gallery. */
+  photoSource: string | null;
+  /** When the phone says a gallery photo was taken, read from the original before upload. */
+  photoTakenAt: string | null;
   /** Rounds of the same claim submitted before this one, oldest first. */
   earlierRounds: RoundRef[];
 };

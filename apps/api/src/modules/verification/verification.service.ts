@@ -18,6 +18,7 @@ import { videoCheck } from "./checks/video.check.js";
 import { identifyCheck } from "./checks/identify.check.js";
 import { similarityCheck } from "./checks/similarity.check.js";
 import { growthCheck } from "./checks/growth.check.js";
+import { photoDateCheck } from "./checks/photo-date.check.js";
 
 /**
  * Runs the published checks for a round and keeps what they found.
@@ -27,7 +28,7 @@ import { growthCheck } from "./checks/growth.check.js";
  * officer sees the answer that existed when they decided, not a recomputation.
  */
 const IMPLEMENTATIONS = new Map<string, CheckImplementation>(
-  [videoCheck, identifyCheck, similarityCheck, growthCheck].map((c) => [c.id, c]),
+  [videoCheck, identifyCheck, similarityCheck, growthCheck, photoDateCheck].map((c) => [c.id, c]),
 );
 
 // Refuse to start on an unsound policy. A policy that lets a model block a
@@ -110,6 +111,8 @@ async function loadRound(roundId: string): Promise<RoundEvidence | null> {
     version: row.version,
     photoRecorded: Boolean(row.photo_recorded),
     hashed: Boolean(row.hashed),
+    photoSource: typeof history[index]?.data?.photoSource === "string" ? history[index].data.photoSource : null,
+    photoTakenAt: typeof history[index]?.data?.photoTakenAt === "string" ? history[index].data.photoTakenAt : null,
     earlierRounds: history.slice(0, index).map(toRef),
   };
 }

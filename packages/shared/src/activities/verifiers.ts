@@ -262,6 +262,15 @@ const wasteDisposalV0_1SubmissionVerifier: SubmissionVerifierFn = async (
     // Taken in the app, or chosen from the phone's gallery. Kept so payments
     // made on a gallery photo can be found and reviewed; it decides nothing.
     photoSource: newSubmission.photoSource === 'uploaded' ? 'uploaded' : 'camera',
+    // When the phone says a gallery photo was taken, read before the app
+    // compressed it. Only a well-formed date is kept; the photo date check
+    // prefers the date in the stored file and uses this when there is none.
+    photoTakenAt:
+      newSubmission.photoSource === 'uploaded' &&
+      typeof newSubmission.photoTakenAt === 'string' &&
+      !Number.isNaN(Date.parse(newSubmission.photoTakenAt))
+        ? new Date(newSubmission.photoTakenAt).toISOString()
+        : null,
     latitude,
     longitude,
     notes: typeof newSubmission.notes === 'string' ? newSubmission.notes.slice(0, 500) : '',

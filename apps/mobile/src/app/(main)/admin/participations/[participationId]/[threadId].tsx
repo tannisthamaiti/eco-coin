@@ -263,7 +263,7 @@ export default function AdminReviewThreadScreen() {
                     
                     <View style={styles.dataBox}>
                       {Object.entries(item.data).map(([k, v]) => {
-                        if (['photoUrl', 'videoUrl', 'videoSource', 'photoSource', 'originalVideoUrl', 'videoPrepared'].includes(k)) return null;
+                        if (['photoUrl', 'videoUrl', 'videoSource', 'photoSource', 'photoTakenAt', 'originalVideoUrl', 'videoPrepared'].includes(k)) return null;
                         return (
                           <Text key={k} variant="small" color="text" style={{ marginBottom: 2 }}>
                             <Text style={{ fontWeight: 'bold' }}>{k}: </Text>

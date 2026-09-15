@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, TouchableOpacity, TextInput, Image, ActivityIndicator, Alert } from 'react-native';
+import { getCheckPolicy } from '@repo/shared';
 import { Text } from '../Text';
 import { colors, theme } from '../../styles/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,14 +14,44 @@ interface Props {
 }
 
 /**
+ * How recent a chosen photo must be to be paid at once. Read from the published
+ * policy, so the hint on this screen and the check on the server cannot drift.
+ */
+const MAX_AGE_HOURS = Number(
+  getCheckPolicy('WASTE_DISPOSAL', '0.1').find((p) => p.check === 'media.photoDate')?.params?.maxAgeHours ?? 24,
+);
+
+/**
+ * When the phone says a photo was taken, as an ISO date, or null when it does
+ * not say. EXIF dates are local time. Without a recorded offset the phone's own
+ * time zone is used, which is right for a photo taken on this phone.
+ *
+ * Read here, before upload, because compressing the photo can strip the date
+ * from the file the server receives.
+ */
+function takenAtFromExif(exif: Record<string, any> | null | undefined): string | null {
+  const raw = exif?.DateTimeOriginal ?? exif?.DateTimeDigitized ?? exif?.DateTime;
+  if (typeof raw !== 'string') return null;
+  const m = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(raw.trim());
+  if (!m || m[1] === '0000') return null;
+
+  const offset = exif?.OffsetTimeOriginal ?? exif?.OffsetTime;
+  const date =
+    typeof offset === 'string' && /^[+-]\d{2}:\d{2}$/.test(offset.trim())
+      ? new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${offset.trim()}`)
+      : new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+/**
  * Proof that waste went somewhere proper, paid at once when the checks pass.
  *
  * CAMERA FIRST, GALLERY ALLOWED. Taking the photo now is the first choice. A
  * photo chosen from the phone is accepted too, and runs through the same
- * checks. The risk is known and accepted: the round is approved without an
- * officer, and the image check only catches a photo that was already sent
- * here, so an old or downloaded picture can pass. The round records that the
- * photo came from the gallery, so these payments can be found and reviewed.
+ * checks, plus a check on when it was taken: one older than a day, or with no
+ * date at all, goes to an officer instead of being paid at once. The round
+ * records that the photo came from the gallery, so these payments can be found
+ * and reviewed.
  *
  * LOCATION TAKEN WITH THE PHOTO. A separate "fetch location" step, as on the
  * tree form, invites a photo from one place and a location from another. It is
@@ -61,6 +92,7 @@ export function WasteDisposalV0_1_SubmissionForm({ data, onChange }: Props) {
     onChange('photoUrl', asset.uri);
     onChange('photoBase64', asset.base64);
     onChange('photoSource', source);
+    onChange('photoTakenAt', source === 'uploaded' ? takenAtFromExif(asset.exif) : undefined);
     // A new photo needs its own location, not the last one's.
     onChange('latitude', undefined);
     onChange('longitude', undefined);
@@ -84,8 +116,14 @@ export function WasteDisposalV0_1_SubmissionForm({ data, onChange }: Props) {
   const choosePhoto = async () => {
     try {
       // Same compression as the camera, so a gallery photo is no larger to
-      // upload and stays well under the photo bucket's 10 MB limit.
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, base64: true });
+      // upload and stays well under the photo bucket's 10 MB limit. exif asks
+      // for the photo's saved date, which the photo date check needs.
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.7,
+        base64: true,
+        exif: true,
+      });
       if (!result.canceled && result.assets?.[0]) acceptPhoto(result.assets[0], 'uploaded');
     } catch {
       Alert.alert('Photos unavailable', 'This phone could not open its photos.');
@@ -93,6 +131,21 @@ export function WasteDisposalV0_1_SubmissionForm({ data, onChange }: Props) {
   };
 
   const hasLocation = typeof data.latitude === 'number' && typeof data.longitude === 'number';
+
+  // Said before sending, so a household is not surprised that an old photo
+  // waits for an officer. The server decides; this only warns.
+  let galleryNote: string | null = null;
+  if (data.photoUrl && data.photoSource === 'uploaded') {
+    const ageHours = data.photoTakenAt ? (Date.now() - Date.parse(data.photoTakenAt)) / 3_600_000 : null;
+    if (ageHours === null) {
+      galleryNote = 'This photo has no date saved in it, so an officer will check it before paying.';
+    } else if (ageHours > MAX_AGE_HOURS) {
+      const days = Math.max(1, Math.round(ageHours / 24));
+      galleryNote = `This photo was taken ${days} day${days === 1 ? '' : 's'} ago, so an officer will check it before paying.`;
+    } else {
+      galleryNote = 'Chosen from the phone.';
+    }
+  }
 
   return (
     <View style={styles.container}>
@@ -123,8 +176,8 @@ export function WasteDisposalV0_1_SubmissionForm({ data, onChange }: Props) {
                 </TouchableOpacity>
               </View>
             </View>
-            {data.photoSource === 'uploaded' && (
-              <Text variant="small" color="textSecondary" style={{ marginTop: 6 }}>Chosen from the phone</Text>
+            {galleryNote && (
+              <Text variant="small" color="textSecondary" style={{ marginTop: 6 }}>{galleryNote}</Text>
             )}
           </>
         ) : (
@@ -135,7 +188,12 @@ export function WasteDisposalV0_1_SubmissionForm({ data, onChange }: Props) {
             </TouchableOpacity>
             <TouchableOpacity style={styles.galleryButton} onPress={choosePhoto} accessibilityLabel="Choose a photo from the phone">
               <Ionicons name="images-outline" size={24} color="#0E7490" />
-              <Text variant="paragraph" style={{ fontWeight: '600', color: '#0E7490' }}>Choose a photo from the phone</Text>
+              <View style={{ flex: 1 }}>
+                <Text variant="paragraph" style={{ fontWeight: '600', color: '#0E7490' }}>Choose a photo from the phone</Text>
+                <Text variant="small" color="textSecondary">
+                  Taken in the last {MAX_AGE_HOURS} hours to be paid at once.
+                </Text>
+              </View>
             </TouchableOpacity>
           </>
         )}
