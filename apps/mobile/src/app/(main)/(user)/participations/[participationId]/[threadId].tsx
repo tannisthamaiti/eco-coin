@@ -71,7 +71,7 @@ export default function ParticipationThreadScreen() {
     // and the place it was taken are needed before anything is uploaded.
     if (typeIdentifier === 'WASTE_DISPOSAL') {
       if (!formData.photoUrl || typeof formData.latitude !== 'number' || typeof formData.longitude !== 'number') {
-        Alert.alert("Missing Fields", "Please take the photo and wait for your location.");
+        Alert.alert("Missing Fields", "Please take or choose the photo and wait for your location.");
         return;
       }
     }
@@ -240,7 +240,7 @@ export default function ParticipationThreadScreen() {
                     <View style={styles.dataBox}>
                       {Object.entries(item.data).map(([k, v]) => {
                         // Already shown above, or kept for the officer and the audit trail.
-                        if (['photoUrl', 'videoUrl', 'videoSource', 'originalVideoUrl', 'videoPrepared'].includes(k)) return null;
+                        if (['photoUrl', 'videoUrl', 'videoSource', 'photoSource', 'originalVideoUrl', 'videoPrepared'].includes(k)) return null;
                         return (
                           <Text key={k} variant="small" color="text" style={{ marginBottom: 2 }}>
                             <Text style={{ fontWeight: 'bold' }}>{k}: </Text>

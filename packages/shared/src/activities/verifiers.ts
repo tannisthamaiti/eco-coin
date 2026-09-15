@@ -253,12 +253,15 @@ const wasteDisposalV0_1SubmissionVerifier: SubmissionVerifierFn = async (
     return {
       isValid: false,
       assignedStatus: 'REJECTED',
-      message: 'Please take the photo and wait for your location before sending.',
+      message: 'Please take or choose the photo and wait for your location before sending.',
     };
   }
 
   const sanitizedData = {
     photoUrl: newSubmission.photoUrl,
+    // Taken in the app, or chosen from the phone's gallery. Kept so payments
+    // made on a gallery photo can be found and reviewed; it decides nothing.
+    photoSource: newSubmission.photoSource === 'uploaded' ? 'uploaded' : 'camera',
     latitude,
     longitude,
     notes: typeof newSubmission.notes === 'string' ? newSubmission.notes.slice(0, 500) : '',

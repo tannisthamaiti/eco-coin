@@ -15,13 +15,18 @@ interface Props {
 /**
  * Proof that waste went somewhere proper, paid at once when the checks pass.
  *
- * CAMERA ONLY, NO GALLERY. The round is approved without an officer, so the
- * photo has to be taken now. A gallery would let an old or downloaded picture
- * through, and the image check only catches one that was already sent here.
+ * CAMERA FIRST, GALLERY ALLOWED. Taking the photo now is the first choice. A
+ * photo chosen from the phone is accepted too, and runs through the same
+ * checks. The risk is known and accepted: the round is approved without an
+ * officer, and the image check only catches a photo that was already sent
+ * here, so an old or downloaded picture can pass. The round records that the
+ * photo came from the gallery, so these payments can be found and reviewed.
  *
  * LOCATION TAKEN WITH THE PHOTO. A separate "fetch location" step, as on the
  * tree form, invites a photo from one place and a location from another. It is
- * fetched the moment the photo is taken, with a retry if it fails.
+ * fetched the moment the photo is taken or chosen, with a retry if it fails.
+ * For a chosen photo that is where the phone is now, not where the photo was
+ * taken.
  */
 export function WasteDisposalV0_1_SubmissionForm({ data, onChange }: Props) {
   const [locating, setLocating] = useState(false);
@@ -52,6 +57,16 @@ export function WasteDisposalV0_1_SubmissionForm({ data, onChange }: Props) {
     }
   };
 
+  const acceptPhoto = (asset: ImagePicker.ImagePickerAsset, source: 'camera' | 'uploaded') => {
+    onChange('photoUrl', asset.uri);
+    onChange('photoBase64', asset.base64);
+    onChange('photoSource', source);
+    // A new photo needs its own location, not the last one's.
+    onChange('latitude', undefined);
+    onChange('longitude', undefined);
+    fetchLocation();
+  };
+
   const takePhoto = async () => {
     try {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -60,16 +75,20 @@ export function WasteDisposalV0_1_SubmissionForm({ data, onChange }: Props) {
         return;
       }
       const result = await ImagePicker.launchCameraAsync({ quality: 0.7, base64: true });
-      if (!result.canceled) {
-        onChange('photoUrl', result.assets[0].uri);
-        onChange('photoBase64', result.assets[0].base64);
-        // A new photo needs its own location, not the last one's.
-        onChange('latitude', undefined);
-        onChange('longitude', undefined);
-        fetchLocation();
-      }
+      if (!result.canceled && result.assets?.[0]) acceptPhoto(result.assets[0], 'camera');
     } catch {
       Alert.alert('Camera unavailable', 'This phone could not open the camera.');
+    }
+  };
+
+  const choosePhoto = async () => {
+    try {
+      // Same compression as the camera, so a gallery photo is no larger to
+      // upload and stays well under the photo bucket's 10 MB limit.
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, base64: true });
+      if (!result.canceled && result.assets?.[0]) acceptPhoto(result.assets[0], 'uploaded');
+    } catch {
+      Alert.alert('Photos unavailable', 'This phone could not open its photos.');
     }
   };
 
@@ -92,17 +111,33 @@ export function WasteDisposalV0_1_SubmissionForm({ data, onChange }: Props) {
         </Text>
 
         {data.photoUrl ? (
-          <View style={styles.imagePreview}>
-            <Image source={{ uri: data.photoUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-            <TouchableOpacity style={styles.retakeBtn} onPress={takePhoto} accessibilityLabel="Take the photo again">
-              <Ionicons name="camera-reverse-outline" size={20} color={colors.white} />
-            </TouchableOpacity>
-          </View>
+          <>
+            <View style={styles.imagePreview}>
+              <Image source={{ uri: data.photoUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+              <View style={styles.previewActions}>
+                <TouchableOpacity style={styles.previewBtn} onPress={takePhoto} accessibilityLabel="Take the photo again">
+                  <Ionicons name="camera-reverse-outline" size={20} color={colors.white} />
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.previewBtn} onPress={choosePhoto} accessibilityLabel="Choose another photo from the phone">
+                  <Ionicons name="images-outline" size={20} color={colors.white} />
+                </TouchableOpacity>
+              </View>
+            </View>
+            {data.photoSource === 'uploaded' && (
+              <Text variant="small" color="textSecondary" style={{ marginTop: 6 }}>Chosen from the phone</Text>
+            )}
+          </>
         ) : (
-          <TouchableOpacity style={styles.fileButton} onPress={takePhoto}>
-            <Ionicons name="camera-outline" size={36} color="#0E7490" style={{ marginBottom: 8 }} />
-            <Text variant="paragraph" style={{ fontWeight: '600', color: '#0E7490' }}>Take photo</Text>
-          </TouchableOpacity>
+          <>
+            <TouchableOpacity style={styles.fileButton} onPress={takePhoto}>
+              <Ionicons name="camera-outline" size={36} color="#0E7490" style={{ marginBottom: 8 }} />
+              <Text variant="paragraph" style={{ fontWeight: '600', color: '#0E7490' }}>Take photo</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.galleryButton} onPress={choosePhoto} accessibilityLabel="Choose a photo from the phone">
+              <Ionicons name="images-outline" size={24} color="#0E7490" />
+              <Text variant="paragraph" style={{ fontWeight: '600', color: '#0E7490' }}>Choose a photo from the phone</Text>
+            </TouchableOpacity>
+          </>
         )}
       </View>
 
@@ -176,12 +211,20 @@ const styles = StyleSheet.create({
     backgroundColor: '#ECFEFF', padding: 28, alignItems: 'center',
     borderRadius: theme.borderRadius.md,
   },
+  galleryButton: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10,
+    paddingVertical: 12, paddingHorizontal: 14,
+    borderWidth: 1, borderColor: colors.border, borderRadius: theme.borderRadius.md,
+    backgroundColor: colors.white,
+  },
   imagePreview: {
     position: 'relative', width: '100%', height: 220,
     borderRadius: theme.borderRadius.md, overflow: 'hidden',
   },
-  retakeBtn: {
-    position: 'absolute', top: 8, right: 8,
+  previewActions: {
+    position: 'absolute', top: 8, right: 8, flexDirection: 'row', gap: 8,
+  },
+  previewBtn: {
     backgroundColor: 'rgba(0,0,0,0.5)', padding: 10, borderRadius: 22,
   },
   locationRow: {

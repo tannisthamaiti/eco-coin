@@ -263,7 +263,7 @@ export default function AdminReviewThreadScreen() {
                     
                     <View style={styles.dataBox}>
                       {Object.entries(item.data).map(([k, v]) => {
-                        if (['photoUrl', 'videoUrl', 'videoSource', 'originalVideoUrl', 'videoPrepared'].includes(k)) return null;
+                        if (['photoUrl', 'videoUrl', 'videoSource', 'photoSource', 'originalVideoUrl', 'videoPrepared'].includes(k)) return null;
                         return (
                           <Text key={k} variant="small" color="text" style={{ marginBottom: 2 }}>
                             <Text style={{ fontWeight: 'bold' }}>{k}: </Text>
@@ -272,6 +272,18 @@ export default function AdminReviewThreadScreen() {
                         );
                       })}
                     </View>
+
+                    {/* Same reason as for a gallery video below: a chosen photo
+                        may be old or downloaded, and a waste disposal round can
+                        be paid without an officer seeing it first. */}
+                    {item.data?.photoSource === 'uploaded' && (
+                      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 6 }}>
+                        <Ionicons name="images-outline" size={16} color="#854D0E" style={{ marginTop: 1 }} />
+                        <Text variant="small" style={{ color: '#854D0E', flex: 1 }}>
+                          Photo chosen from the phone's gallery, not taken in the app.
+                        </Text>
+                      </View>
+                    )}
 
                     {/* A video chosen from the gallery is weaker evidence than
                         one recorded in the app: it could be old, or of another

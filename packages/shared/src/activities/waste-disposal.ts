@@ -102,7 +102,13 @@ export const WasteDisposalVersion0_1 = {
         type: 'string',
         title: 'Photo',
         description: 'Waste going into a bin or to a collection point.',
-        meta: { requiresCamera: true, cameraOnly: true },
+        meta: { requiresCamera: true, cameraOnly: false },
+      },
+      photoSource: {
+        type: 'string',
+        title: 'How the photo was made',
+        description: 'Taken in the app, or chosen from the phone.',
+        enum: ['camera', 'uploaded'],
       },
       latitude: {
         type: 'number',
