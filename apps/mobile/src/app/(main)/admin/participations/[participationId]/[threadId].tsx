@@ -12,6 +12,11 @@ import { FindingsCard } from '../../../../../components/FindingsCard';
 import { CurrencyGrantField } from '../../../../../components/activities/CurrencyGrantField';
 import { CURRENCY_NAME, formatCurrency } from '../../../../../constants/currency';
 
+/** The round under review and the one before it: what an officer compares. */
+const RECENT_ROUNDS = 2;
+/** How many earlier rounds each tap on "Show earlier rounds" adds. */
+const OLDER_STEP = 5;
+
 export default function AdminReviewThreadScreen() {
   const router = useRouter();
   const { participationId, threadId } = useLocalSearchParams<{ participationId: string, threadId: string }>();
@@ -37,6 +42,16 @@ export default function AdminReviewThreadScreen() {
   const tokens = (response as any)?.data?.tokens ?? null;
 
   const flatListRef = React.useRef<FlatList>(null);
+
+  // ONLY THE LATEST ROUNDS AT FIRST. A tree claim gathers a round every 90
+  // days, and rendering every round at once, each with a findings card that
+  // asks the server for its checks, is slow and hard to read. The newest round
+  // and the one before it show straight away; earlier rounds, and their
+  // checks, load only when the officer asks for them.
+  const [shownCount, setShownCount] = React.useState(RECENT_ROUNDS);
+  const firstShown = Math.max(0, history.length - shownCount);
+  const visibleRounds = history.slice(firstShown);
+  const hiddenPending = history.slice(0, firstShown).filter((s: any) => s.status === 'PENDING').length;
 
   const hasApprovedSubmission = history.some((s: any) => s.status === 'APPROVED');
   
@@ -211,11 +226,36 @@ export default function AdminReviewThreadScreen() {
       ) : (
         <FlatList
           ref={flatListRef}
-          onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
-          onLayout={() => flatListRef.current?.scrollToEnd({ animated: false })}
-          data={history}
+          // Held at the newest round until the officer opens earlier ones, so
+          // loading older rounds does not throw them back to the bottom.
+          onContentSizeChange={() => {
+            if (shownCount === RECENT_ROUNDS) flatListRef.current?.scrollToEnd({ animated: false });
+          }}
+          onLayout={() => {
+            if (shownCount === RECENT_ROUNDS) flatListRef.current?.scrollToEnd({ animated: false });
+          }}
+          data={visibleRounds}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            firstShown > 0 ? (
+              <TouchableOpacity
+                style={styles.olderBtn}
+                onPress={() => setShownCount((n) => n + OLDER_STEP)}
+                accessibilityLabel="Show earlier rounds"
+              >
+                <Ionicons name="time-outline" size={20} color={colors.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text variant="paragraph" color="primary" style={{ fontWeight: '600' }}>
+                    Show {Math.min(OLDER_STEP, firstShown)} earlier round{Math.min(OLDER_STEP, firstShown) === 1 ? '' : 's'}
+                  </Text>
+                  <Text variant="small" color="textSecondary">
+                    {firstShown} not shown{hiddenPending > 0 ? ` · ${hiddenPending} still waiting for review` : ''}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ) : null
+          }
           renderItem={({ item, index }) => {
             const getBubbleColor = () => {
               if (item.status === 'APPROVED') return '#DCFCE7';
@@ -230,7 +270,7 @@ export default function AdminReviewThreadScreen() {
             if (index === 0) {
               showDate = true;
             } else {
-              const prevDateString = new Date(history[index - 1].submittedAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+              const prevDateString = new Date(visibleRounds[index - 1].submittedAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
               if (dateString !== prevDateString) {
                 showDate = true;
               }
@@ -307,10 +347,11 @@ export default function AdminReviewThreadScreen() {
                     {item.data?.videoUrl && (
                       <TouchableOpacity
                         onPress={() => Linking.openURL(item.data.videoUrl)}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }}
+                        style={styles.videoTile}
+                        accessibilityLabel="Play the 30-second video"
                       >
-                        <Ionicons name="play-circle-outline" size={20} color={colors.primary} />
-                        <Text variant="small" color="primary" style={{ fontWeight: '600' }}>Play 30-second video</Text>
+                        <Ionicons name="play-circle" size={40} color={colors.white} />
+                        <Text variant="small" style={{ color: colors.white, fontWeight: '600' }}>Play 30-second video</Text>
                       </TouchableOpacity>
                     )}
                     {item.data?.originalVideoUrl && (
@@ -583,7 +624,13 @@ const styles = StyleSheet.create({
   listContent: { paddingHorizontal: theme.spacing.md, paddingBottom: theme.spacing.xxl, paddingTop: theme.spacing.md },
   systemBubble: { alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.05)', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 16, marginBottom: theme.spacing.md },
   chatBubbleContainer: { alignItems: 'flex-start', marginBottom: theme.spacing.xs }, // Left side for user message
-  chatBubble: { borderRadius: 12, borderTopLeftRadius: 4, padding: 8, paddingBottom: 4, maxWidth: '85%', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 1, elevation: 1 },
+  // A set width, not maxWidth. Rows inside the bubble, including every row of
+  // the findings card, use flex: 1 to wrap their text, which needs the bubble
+  // to have a width of its own. Sized only by its content, a tree round, with
+  // no photo to widen it, rendered as a tall empty block.
+  chatBubble: { borderRadius: 12, borderTopLeftRadius: 4, padding: 8, paddingBottom: 4, width: '85%', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 1, elevation: 1 },
+  videoTile: { height: 120, borderRadius: 10, marginTop: 6, backgroundColor: '#1F2937', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  olderBtn: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, marginBottom: theme.spacing.md, borderRadius: theme.borderRadius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white },
   chatImage: { width: 240, height: 160, borderRadius: 8, marginBottom: 6, backgroundColor: '#E2E8F0' },
   adminBubbleContainer: { alignItems: 'flex-end', marginTop: 4 }, // Right side for admin note
   adminBubble: { backgroundColor: '#DCFCE7', borderRadius: 12, borderTopRightRadius: 4, padding: 10, paddingBottom: 6, maxWidth: '85%', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 1, elevation: 1 },
