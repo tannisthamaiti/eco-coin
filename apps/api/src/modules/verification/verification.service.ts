@@ -12,6 +12,7 @@ import {
 } from "@repo/shared";
 import type { CheckContext, CheckImplementation, CheckResult, RoundEvidence, RoundRef } from "./check.js";
 import { analyseVideo, type VideoAnalysis } from "./media/video.js";
+import { prepareRoundVideo } from "./media/prepare-video.js";
 import { fetchPhoto } from "../activity/services/photo-hash.service.js";
 import { videoCheck } from "./checks/video.check.js";
 import { identifyCheck } from "./checks/identify.check.js";
@@ -228,6 +229,23 @@ async function runChecks(roundId: string): Promise<RoundCheckReport> {
 
   const policy = getCheckPolicy(evidence.typeIdentifier, evidence.version);
   const storedRows = await readStored(roundId);
+
+  // Cut the video to its allowed length before anything measures it, but only
+  // for a round whose video check has not reached an answer: a round already
+  // checked keeps the file its findings were made on.
+  const videoEntry = policy.find((p) => p.check === "media.video");
+  const videoDef = videoEntry ? getCheckDefinition(videoEntry.check) : undefined;
+  const videoDecided = storedRows.some(
+    (r) => r.check_id === videoDef?.id && r.check_version === videoDef?.version && (r.outcome === "pass" || r.outcome === "fail"),
+  );
+  if (videoEntry && evidence.videoUrl && !videoDecided) {
+    await prepareRoundVideo(
+      evidence,
+      Number(videoEntry.params?.seconds ?? 30),
+      Number(videoEntry.params?.toleranceSeconds ?? 2),
+    );
+  }
+
   const results = new Map<string, CheckResult>();
   const context = makeContext(evidence, policy, results);
   const checks: RoundCheckReport["checks"] = [];

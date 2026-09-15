@@ -7,6 +7,9 @@ import { colors } from '../styles/theme';
 
 export const VIDEO_SECONDS = 30;
 
+/** Bits per second. Why 1 Mbps: see "480p, 1 Mbps and no sound" below. */
+export const VIDEO_BITRATE = 1_000_000;
+
 /**
  * Records exactly 30 seconds, then stops by itself.
  *
@@ -16,10 +19,11 @@ export const VIDEO_SECONDS = 30;
  * connection. So there is cancel, no stop, and the countdown is a large number
  * rather than a sentence.
  *
- * 480p AND NO SOUND. At 480p thirty seconds is a few megabytes, which a rural
- * connection can upload. At a phone's default 1080p it is tens of megabytes.
- * Sound adds size and a microphone permission, and tells a reviewer nothing
- * about a tree or a rubbish pile.
+ * 480p, 1 Mbps AND NO SOUND. 480p alone was not enough: with no bitrate set,
+ * the first real tree video came out at 4.6 Mbps, 16.8 MB for 30 seconds. At
+ * 1 Mbps it is about 3.75 MB, which a rural connection can upload and which
+ * costs a quarter as much to keep. Sound adds size and a microphone permission,
+ * and tells a reviewer nothing about a tree or a rubbish pile.
  *
  * Not tied to trees: any activity that asks for a 30-second video uses this.
  */
@@ -69,7 +73,8 @@ export function VideoRecorder30s({
     }, 250);
 
     try {
-      const result = await cameraRef.current.recordAsync({ maxDuration: VIDEO_SECONDS });
+      // iOS only applies videoBitrate when a codec is named; Android ignores this.
+      const result = await cameraRef.current.recordAsync({ maxDuration: VIDEO_SECONDS, codec: 'avc1' });
       stopTimer();
       setRecording(false);
       if (cancelled.current) return;
@@ -125,6 +130,7 @@ export function VideoRecorder30s({
             mode="video"
             facing="back"
             videoQuality="480p"
+            videoBitrate={VIDEO_BITRATE}
             mute
             onCameraReady={() => setReady(true)}
           />

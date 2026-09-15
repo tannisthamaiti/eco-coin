@@ -184,6 +184,11 @@ const treePlantationV0_1SubmissionVerifier: SubmissionVerifierFn = async (partic
   // never trusted from the client. A photo sent by an older app is not stored.
   const sanitizedData = {
     videoUrl: newSubmission.videoUrl,
+    // How the app says the video was made: recorded in the app, or chosen from
+    // the phone's gallery. Shown to the officer, because a gallery video is
+    // weaker evidence of the tree as it is today. It decides nothing: the server
+    // measures the file itself and cuts anything over 30 seconds.
+    videoSource: newSubmission.videoSource === 'uploaded' ? 'uploaded' : 'recorded',
     latitude: newSubmission.latitude,
     longitude: newSubmission.longitude,
     notes: newSubmission.notes || '',

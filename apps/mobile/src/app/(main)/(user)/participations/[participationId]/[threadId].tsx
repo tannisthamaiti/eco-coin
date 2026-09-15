@@ -230,14 +230,17 @@ export default function ParticipationThreadScreen() {
                         }}
                       >
                         <Ionicons name="play-circle" size={44} color={colors.white} />
-                        <Text variant="small" style={{ color: colors.white, fontWeight: '600' }}>30-second video</Text>
+                        <Text variant="small" style={{ color: colors.white, fontWeight: '600' }}>
+                          {item.data.videoSource === 'uploaded' ? 'Video from the phone, first 30 seconds' : '30-second video'}
+                        </Text>
                       </TouchableOpacity>
                     )}
 
                     {/* Render text details */}
                     <View style={styles.dataBox}>
                       {Object.entries(item.data).map(([k, v]) => {
-                        if (k === 'photoUrl' || k === 'videoUrl') return null; // Already shown above
+                        // Already shown above, or kept for the officer and the audit trail.
+                        if (['photoUrl', 'videoUrl', 'videoSource', 'originalVideoUrl', 'videoPrepared'].includes(k)) return null;
                         return (
                           <Text key={k} variant="small" color="text" style={{ marginBottom: 2 }}>
                             <Text style={{ fontWeight: 'bold' }}>{k}: </Text>

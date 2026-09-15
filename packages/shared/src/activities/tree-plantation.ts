@@ -92,6 +92,12 @@ export const TreePlantationVersion0_1 = {
         description: "Walk slowly around the tree while the camera records.",
         meta: { requiresVideo: true, seconds: 30 }
       },
+      videoSource: {
+        type: "string",
+        title: "How the video was made",
+        description: "Recorded in the app, or chosen from the phone. Only the first 30 seconds of a chosen video are kept.",
+        enum: ["recorded", "uploaded"]
+      },
       latitude: {
         type: "number",
         title: "Latitude",

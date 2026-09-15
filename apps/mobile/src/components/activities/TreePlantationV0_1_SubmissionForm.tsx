@@ -1,15 +1,25 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, Alert } from 'react-native';
 import { Text } from '../Text';
 import { colors, theme } from '../../styles/theme';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
-import { VideoRecorder30s } from '../VideoRecorder30s';
+import * as ImagePicker from 'expo-image-picker';
+import { VideoRecorder30s, VIDEO_SECONDS } from '../VideoRecorder30s';
 
 interface Props {
   data: Record<string, any>;
   onChange: (key: string, value: any) => void;
 }
+
+/**
+ * The largest file Storage accepts. The video bucket allows 200 MB, but the
+ * Supabase project caps every upload at 50 MB: a 68.7 MB test file was refused
+ * with 413 "Payload too large". Checked before uploading, so a household is told
+ * at once rather than after sending the whole file on a slow connection.
+ * Raise this only after raising the project's upload limit in Supabase.
+ */
+const MAX_UPLOAD_MB = 50;
 
 /**
  * A tree round: a 30-second video and where it was taken.
@@ -18,11 +28,18 @@ interface Props {
  * one still, and the verification checks take their own frames from the video
  * to identify the tree and compare it with earlier rounds. Asking for a photo
  * as well only added a step for the household.
+ *
+ * RECORD, OR CHOOSE FROM THE PHONE. Recording in the app stays the first
+ * choice: it shows the tree as it is today. A video from the gallery is
+ * accepted too, for a household that filmed the tree already. The server keeps
+ * only its first 30 seconds, and the officer is shown that it came from the
+ * gallery.
  */
 export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
   const [isLocating, setIsLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [recorderOpen, setRecorderOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   const getLocation = async () => {
     setIsLocating(true);
@@ -54,6 +71,46 @@ export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
     }
   };
 
+  const chooseVideo = async () => {
+    setPicking(true);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'] });
+      if (result.canceled || !result.assets?.[0]) return;
+      const video = result.assets[0];
+
+      // duration is in milliseconds. The server measures the file again; this
+      // only saves a household an upload that could never pass.
+      if (typeof video.duration === 'number' && video.duration < (VIDEO_SECONDS - 1) * 1000) {
+        Alert.alert(
+          'Video too short',
+          `This video is ${Math.round(video.duration / 1000)} seconds. It needs at least 30 seconds.`,
+        );
+        return;
+      }
+      if (typeof video.fileSize === 'number' && video.fileSize > MAX_UPLOAD_MB * 1024 * 1024) {
+        Alert.alert(
+          'Video too large',
+          `This video is ${Math.round(video.fileSize / (1024 * 1024))} MB. Choose one under ${MAX_UPLOAD_MB} MB, or record 30 seconds in the app.`,
+        );
+        return;
+      }
+
+      onChange('videoUri', video.uri);
+      onChange('videoSource', 'uploaded');
+    } catch (err: any) {
+      Alert.alert('Video error', err?.message || 'Could not open the videos on this phone.');
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  const removeVideo = () => {
+    onChange('videoUri', undefined);
+    onChange('videoSource', undefined);
+  };
+
+  const fromGallery = data.videoSource === 'uploaded';
+
   return (
     <View style={styles.container}>
       {/* 30-second video, required */}
@@ -66,16 +123,23 @@ export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
         {data.videoUri ? (
           <View style={styles.videoDone}>
             <Ionicons name="checkmark-circle" size={28} color={colors.success} />
-            <Text variant="paragraph" color="text" style={{ flex: 1, fontWeight: '600' }}>Video recorded</Text>
+            <View style={{ flex: 1 }}>
+              <Text variant="paragraph" color="text" style={{ fontWeight: '600' }}>
+                {fromGallery ? 'Video chosen' : 'Video recorded'}
+              </Text>
+              {fromGallery && (
+                <Text variant="small" color="textSecondary">Only the first 30 seconds are kept.</Text>
+              )}
+            </View>
             <TouchableOpacity
-              onPress={() => setRecorderOpen(true)}
+              onPress={() => (fromGallery ? chooseVideo() : setRecorderOpen(true))}
               style={styles.videoAction}
-              accessibilityLabel="Record the video again"
+              accessibilityLabel={fromGallery ? 'Choose another video' : 'Record the video again'}
             >
               <Ionicons name="refresh" size={22} color={colors.primary} />
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={() => onChange('videoUri', undefined)}
+              onPress={removeVideo}
               style={styles.videoAction}
               accessibilityLabel="Remove video"
             >
@@ -83,16 +147,38 @@ export function TreePlantationV0_1_SubmissionForm({ data, onChange }: Props) {
             </TouchableOpacity>
           </View>
         ) : (
-          <TouchableOpacity style={styles.fileButton} onPress={() => setRecorderOpen(true)}>
-            <Ionicons name="videocam-outline" size={36} color={colors.primary} style={{ marginBottom: 8 }} />
-            <Text variant="paragraph" color="primary" style={{ fontWeight: '600' }}>Record 30 seconds</Text>
-          </TouchableOpacity>
+          <>
+            <TouchableOpacity style={styles.fileButton} onPress={() => setRecorderOpen(true)}>
+              <Ionicons name="videocam-outline" size={36} color={colors.primary} style={{ marginBottom: 8 }} />
+              <Text variant="paragraph" color="primary" style={{ fontWeight: '600' }}>Record 30 seconds</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.galleryButton}
+              onPress={chooseVideo}
+              disabled={picking}
+              accessibilityLabel="Choose a video from the phone"
+            >
+              {picking ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Ionicons name="images-outline" size={24} color={colors.primary} />
+              )}
+              <View style={{ flex: 1 }}>
+                <Text variant="paragraph" color="primary" style={{ fontWeight: '600' }}>Choose a video from the phone</Text>
+                <Text variant="small" color="textSecondary">At least 30 seconds. Only the first 30 are kept.</Text>
+              </View>
+            </TouchableOpacity>
+          </>
         )}
 
         <VideoRecorder30s
           visible={recorderOpen}
           onClose={() => setRecorderOpen(false)}
-          onRecorded={(uri) => onChange('videoUri', uri)}
+          onRecorded={(uri) => {
+            onChange('videoUri', uri);
+            onChange('videoSource', 'recorded');
+          }}
         />
       </View>
 
@@ -163,6 +249,18 @@ const styles = StyleSheet.create({
     padding: 28,
     alignItems: 'center',
     borderRadius: theme.borderRadius.md
+  },
+  galleryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: theme.borderRadius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
   },
   videoDone: {
     flexDirection: 'row',

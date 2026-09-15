@@ -1,8 +1,11 @@
 import { spawn } from "child_process";
-import { mkdtemp, writeFile, readFile, rm } from "fs/promises";
+import { createWriteStream } from "fs";
+import { mkdtemp, readFile, rm } from "fs/promises";
 import { createRequire } from "module";
 import { tmpdir } from "os";
 import path from "path";
+import { Readable, Transform } from "stream";
+import { pipeline } from "stream/promises";
 
 /**
  * Measuring a submitted video and pulling still frames out of it.
@@ -16,16 +19,20 @@ import path from "path";
  * package picks the linux-x64 build at install time.
  */
 const require = createRequire(import.meta.url);
-const FFMPEG = (require("@ffmpeg-installer/ffmpeg") as { path: string }).path;
-const FFPROBE = (require("@ffprobe-installer/ffprobe") as { path: string }).path;
+export const FFMPEG = (require("@ffmpeg-installer/ffmpeg") as { path: string }).path;
+export const FFPROBE = (require("@ffprobe-installer/ffprobe") as { path: string }).path;
 
-/** Matches the storage bucket's ceiling, with a little room. */
-const MAX_VIDEO_BYTES = 60 * 1024 * 1024;
+/**
+ * Matches the video bucket's ceiling. A video chosen from the phone's gallery
+ * can be long and large before it is cut to 30 seconds, so this is far above
+ * what a recording made in the app comes to.
+ */
+export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 
 /** Frames are written to the photo bucket, which already accepts JPEGs. */
 const FRAME_BUCKET = "submissions";
 
-function run(bin: string, args: string[], timeoutMs: number): Promise<string> {
+export function run(bin: string, args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -46,6 +53,73 @@ function run(bin: string, args: string[], timeoutMs: number): Promise<string> {
       else reject(new Error(`${path.basename(bin)} exited ${code}: ${stderr.slice(-300)}`));
     });
   });
+}
+
+/**
+ * Streams a video to disk, stopping at MAX_VIDEO_BYTES.
+ *
+ * Streamed rather than read into memory: a 200 MB gallery video held as one
+ * Buffer would sit in the same small server that runs the rest of the API.
+ */
+export async function downloadVideo(url: string, dest: string): Promise<number> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(180_000) });
+  if (!res.ok || !res.body) throw new Error(`the video could not be fetched (${res.status})`);
+  if (Number(res.headers.get("content-length")) > MAX_VIDEO_BYTES) {
+    throw new Error("the video is larger than 200 MB");
+  }
+
+  let bytes = 0;
+  const limit = new Transform({
+    transform(chunk: Buffer, _enc, done) {
+      bytes += chunk.length;
+      if (bytes > MAX_VIDEO_BYTES) done(new Error("the video is larger than 200 MB"));
+      else done(null, chunk);
+    },
+  });
+  await pipeline(Readable.fromWeb(res.body as any), limit, createWriteStream(dest));
+  return bytes;
+}
+
+export type VideoProbe = {
+  hasVideo: boolean;
+  durationSeconds: number | null;
+  /** As shown: width and height swapped for a video filmed upright. */
+  width: number | null;
+  height: number | null;
+  bitsPerSecond: number | null;
+};
+
+/** Reads length, picture size and bitrate from the file, never from the client. */
+export async function probeVideo(file: string): Promise<VideoProbe> {
+  const info = JSON.parse(
+    await run(FFPROBE, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", file], 20_000),
+  ) as {
+    format?: { duration?: string; bit_rate?: string };
+    streams?: {
+      codec_type?: string;
+      width?: number;
+      height?: number;
+      duration?: string;
+      tags?: { rotate?: string };
+      side_data_list?: { rotation?: number }[];
+    }[];
+  };
+
+  const stream = info.streams?.find((s) => s.codec_type === "video");
+  if (!stream) return { hasVideo: false, durationSeconds: null, width: null, height: null, bitsPerSecond: null };
+
+  const measured = Number(info.format?.duration ?? stream.duration);
+  const rotation = Math.abs(Number(stream.tags?.rotate ?? stream.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? 0));
+  const sideways = rotation === 90 || rotation === 270;
+  const bits = Number(info.format?.bit_rate);
+
+  return {
+    hasVideo: true,
+    durationSeconds: Number.isFinite(measured) && measured > 0 ? measured : null,
+    width: (sideways ? stream.height : stream.width) ?? null,
+    height: (sideways ? stream.width : stream.height) ?? null,
+    bitsPerSecond: Number.isFinite(bits) && bits > 0 ? bits : null,
+  };
 }
 
 export type VideoAnalysis = {
@@ -69,33 +143,16 @@ export type VideoAnalysis = {
  * upright gives upright frames.
  */
 export async function analyseVideo(url: string, frameCount: number): Promise<VideoAnalysis> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) throw new Error(`the video could not be fetched (${res.status})`);
-  if (Number(res.headers.get("content-length")) > MAX_VIDEO_BYTES) {
-    throw new Error("the video is larger than 60 MB");
-  }
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.byteLength > MAX_VIDEO_BYTES) throw new Error("the video is larger than 60 MB");
-
   const dir = await mkdtemp(path.join(tmpdir(), "round-video-"));
   try {
     const input = path.join(dir, "input");
-    await writeFile(input, bytes);
+    await downloadVideo(url, input);
 
-    const info = JSON.parse(
-      await run(FFPROBE, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", input], 20_000),
-    ) as {
-      format?: { duration?: string };
-      streams?: { codec_type?: string; width?: number; height?: number; duration?: string }[];
-    };
-
-    const stream = info.streams?.find((s) => s.codec_type === "video");
-    if (!stream) {
+    const probe = await probeVideo(input);
+    if (!probe.hasVideo) {
       return { hasVideo: false, durationSeconds: null, width: null, height: null, frames: [], frameTimes: [] };
     }
-
-    const measured = Number(info.format?.duration ?? stream.duration);
-    const durationSeconds = Number.isFinite(measured) && measured > 0 ? measured : null;
+    const { durationSeconds } = probe;
 
     const frames: Buffer[] = [];
     const frameTimes: number[] = [];
@@ -116,8 +173,8 @@ export async function analyseVideo(url: string, frameCount: number): Promise<Vid
     return {
       hasVideo: true,
       durationSeconds,
-      width: stream.width ?? null,
-      height: stream.height ?? null,
+      width: probe.width,
+      height: probe.height,
       frames,
       frameTimes,
     };

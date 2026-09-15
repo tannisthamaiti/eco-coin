@@ -263,7 +263,7 @@ export default function AdminReviewThreadScreen() {
                     
                     <View style={styles.dataBox}>
                       {Object.entries(item.data).map(([k, v]) => {
-                        if (k === 'photoUrl' || k === 'videoUrl') return null;
+                        if (['photoUrl', 'videoUrl', 'videoSource', 'originalVideoUrl', 'videoPrepared'].includes(k)) return null;
                         return (
                           <Text key={k} variant="small" color="text" style={{ marginBottom: 2 }}>
                             <Text style={{ fontWeight: 'bold' }}>{k}: </Text>
@@ -272,6 +272,21 @@ export default function AdminReviewThreadScreen() {
                         );
                       })}
                     </View>
+
+                    {/* A video chosen from the gallery is weaker evidence than
+                        one recorded in the app: it could be old, or of another
+                        tree. Said plainly so the officer weighs it. */}
+                    {item.data?.videoSource === 'uploaded' && (
+                      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 6 }}>
+                        <Ionicons name="images-outline" size={16} color="#854D0E" style={{ marginTop: 1 }} />
+                        <Text variant="small" style={{ color: '#854D0E', flex: 1 }}>
+                          Chosen from the phone's gallery, not recorded in the app.
+                          {item.data?.videoPrepared?.trimmed
+                            ? ` Only the first 30 seconds of a ${Math.round(item.data.videoPrepared.originalSeconds)}-second video were kept.`
+                            : ''}
+                        </Text>
+                      </View>
+                    )}
 
                     {/* The 30-second video, opened in the phone's own player
                         rather than embedded, so this screen needs no video
@@ -284,6 +299,15 @@ export default function AdminReviewThreadScreen() {
                       >
                         <Ionicons name="play-circle-outline" size={20} color={colors.primary} />
                         <Text variant="small" color="primary" style={{ fontWeight: '600' }}>Play 30-second video</Text>
+                      </TouchableOpacity>
+                    )}
+                    {item.data?.originalVideoUrl && (
+                      <TouchableOpacity
+                        onPress={() => Linking.openURL(item.data.originalVideoUrl)}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}
+                      >
+                        <Ionicons name="film-outline" size={18} color={colors.textSecondary} />
+                        <Text variant="small" color="textSecondary">Play the video as it was sent</Text>
                       </TouchableOpacity>
                     )}
 
