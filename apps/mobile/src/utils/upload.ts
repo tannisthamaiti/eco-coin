@@ -13,8 +13,11 @@ import { apiClient } from '../api/client';
  */
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-/** base64 -> Uint8Array, without Buffer or a polyfill dependency. */
-function base64ToBytes(input: string): Uint8Array {
+/**
+ * base64 -> Uint8Array, without Buffer or a polyfill dependency. Also used by
+ * the video upload, which reads each part of a file as base64.
+ */
+export function base64ToBytes(input: string): Uint8Array {
   const clean = input.replace(/[^A-Za-z0-9+/=]/g, '');
   const nativeAtob = (globalThis as any).atob as ((s: string) => string) | undefined;
 

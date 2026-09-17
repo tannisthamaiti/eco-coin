@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { db } from "../../../db/index.js";
 import type { RoundEvidence } from "../check.js";
 import { FFMPEG, downloadVideo, probeVideo, run } from "./video.js";
+import { putVideoObject } from "../../upload/video-storage.js";
 
 /**
  * Cuts a round's video to its first 30 seconds and re-encodes it small, before
@@ -56,6 +57,10 @@ export type PreparedVideo = {
 };
 
 async function uploadPrepared(file: string, key: string): Promise<string> {
+  // Cloudflare R2 when it is set up, beside the uploaded videos; Supabase otherwise.
+  const onR2 = await putVideoObject(`prepared/${key}.mp4`, new Uint8Array(await readFile(file)), "video/mp4");
+  if (onR2) return onR2;
+
   const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) throw new Error("storage is not configured on the server");
 
@@ -79,7 +84,8 @@ async function uploadPrepared(file: string, key: string): Promise<string> {
  * small enough to use as it is.
  */
 export function prepareVideo(url: string, key: string, seconds: number, toleranceSeconds: number): Promise<PreparedVideo | null> {
-  if (url.includes(`/${BUCKET}/prepared/`)) return Promise.resolve(null);
+  // Already a prepared copy, on Supabase or on R2.
+  if (url.includes(`/${BUCKET}/prepared/`) || /\/prepared\/[^/]+\.mp4$/.test(url)) return Promise.resolve(null);
 
   return oneAtATime(async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "prepare-video-"));

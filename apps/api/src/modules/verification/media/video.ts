@@ -6,6 +6,7 @@ import { tmpdir } from "os";
 import path from "path";
 import { Readable, Transform } from "stream";
 import { pipeline } from "stream/promises";
+import { putVideoObject, r2Video } from "../../upload/video-storage.js";
 
 /**
  * Measuring a submitted video and pulling still frames out of it.
@@ -189,6 +190,20 @@ export async function analyseVideo(url: string, frameCount: number): Promise<Vid
  * without decoding the video again. Returns the public URLs that were written.
  */
 export async function storeFrames(roundId: string, frames: Buffer[]): Promise<string[]> {
+  // Frames live beside their video: on Cloudflare R2 when it is set up.
+  if (r2Video()) {
+    const stored: string[] = [];
+    for (const [i, frame] of frames.entries()) {
+      try {
+        const url = await putVideoObject(`frames/${roundId}/${i}.jpg`, new Uint8Array(frame), "image/jpeg");
+        if (url) stored.push(url);
+      } catch (err) {
+        console.warn(`[video] could not store frame ${i} for round ${roundId} on R2:`, (err as Error).message);
+      }
+    }
+    return stored;
+  }
+
   const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return [];
 
