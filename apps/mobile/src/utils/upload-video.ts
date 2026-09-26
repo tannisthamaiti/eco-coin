@@ -11,7 +11,6 @@ const VIDEO_TYPES: Record<string, string> = {
 /** Tries per part before the whole upload is given up. */
 const PART_ATTEMPTS = 3;
 
-type SupabasePlan = { provider: 'supabase'; uploadUrl: string; publicUrl: string };
 type PartsPlan = {
   provider: 'r2';
   key: string;
@@ -26,27 +25,20 @@ type PartsPlan = {
  * trees, so any form that records or picks a video calls this.
  *
  * The API decides where the video goes and names it, so one user cannot
- * overwrite another's. Two ways:
+ * overwrite another's, and signs an address for every 10 MB part. The file
+ * goes straight from the phone to Cloudflare R2 and never through our server.
+ * A part that fails is retried on its own, so a dropped connection near the
+ * end of a large gallery video does not start it again.
  *
- *   IN PARTS, to Cloudflare R2, when the server has R2 set up. The file is sent
- *   in 10 MB parts; a part that fails is retried on its own, so a dropped
- *   connection near the end of a large gallery video does not restart it.
+ * R2 ONLY. There is no second place to put a video. When the server answers
+ * that video storage is not set up, the household is told, rather than the
+ * video going somewhere the rest of the system does not read.
  *
- *   IN ONE PUT, to Supabase Storage, otherwise. uploadAsync streams the file
- *   from disk.
- *
- * WHY NOT fetch FOR THE SINGLE PUT. Expo SDK 57 replaces the global fetch with
- * its own, and both obvious ways of sending a whole file through it fail
- * against the video bucket, which only accepts video types:
- *
- *   Blob body       expo fetch overwrites Content-Type with the Blob's own type.
- *                   A Blob read from a local file has an empty type, so Storage
- *                   received application/octet-stream and refused it (415).
- *   FormData part   expo fetch rejects React Native's { uri, name, type } file
- *                   part outright: "Unsupported FormDataPart implementation".
- *                   See expo/src/winter/fetch/convertFormData.ts.
- *
- * A part is different: it is raw bytes with no type to check, sent as a
+ * WHY RAW BYTES PER PART. Expo SDK 57 replaces the global fetch with its own,
+ * and it mangles whole-file bodies: a Blob's empty type becomes
+ * application/octet-stream, and a React Native { uri, name, type } part is
+ * rejected outright ("Unsupported FormDataPart implementation", see
+ * expo/src/winter/fetch/convertFormData.ts). A part is raw bytes in a
  * Uint8Array, which expo fetch passes through unchanged, as the photo upload
  * already does.
  */
@@ -61,23 +53,22 @@ export const uploadSubmissionVideo = async (
   const bytes = info.exists ? info.size : 0;
   if (!bytes) throw new Error('The video file could not be read on this phone.');
 
-  const res = await apiClient.post('/upload/video/start', { ext, bytes });
-  const plan = res.data.data as SupabasePlan | PartsPlan;
-
-  if (plan.provider === 'r2') {
-    return uploadInParts(fileUri, bytes, plan, onProgress);
+  let plan: PartsPlan;
+  try {
+    const res = await apiClient.post('/upload/video/start', { ext, bytes });
+    plan = res.data.data as PartsPlan;
+  } catch (err: any) {
+    // The server says why in plain words, for instance that video storage is
+    // not set up or that the file is too large. Showing "status code 503"
+    // instead would leave the household with nothing to act on.
+    const said = err?.response?.data?.message;
+    throw new Error(said || 'The video could not be sent. Please try again.');
+  }
+  if (plan?.provider !== 'r2' || !Array.isArray(plan.parts)) {
+    throw new Error('Videos cannot be uploaded yet: the server has no video storage set up.');
   }
 
-  const result = await FileSystem.uploadAsync(plan.uploadUrl, fileUri, {
-    httpMethod: 'PUT',
-    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-    headers: { 'content-type': VIDEO_TYPES[ext]! },
-  });
-  if (result.status < 200 || result.status >= 300) {
-    throw new Error(`Video upload failed (${result.status}): ${result.body}`);
-  }
-  onProgress?.(1);
-  return plan.publicUrl;
+  return uploadInParts(fileUri, bytes, plan, onProgress);
 };
 
 async function uploadInParts(

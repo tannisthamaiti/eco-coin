@@ -18,14 +18,12 @@ import crypto from "crypto";
  * security. It must never reach the client, which is exactly why this endpoint
  * exists instead of the app talking to Storage itself.
  *
- * Videos from a current app go through /upload/video/start instead, which uses
- * Cloudflare R2 in parts when it is set up. This endpoint still serves photos,
- * and videos from apps installed before that change.
+ * PHOTOS ONLY. Videos go to Cloudflare R2 through /upload/video/start, in
+ * parts, and nowhere else. A video asked for here is refused rather than
+ * written to Supabase, which would leave videos in two places. An app old
+ * enough to ask for one here is told to update.
  */
 const PHOTO_BUCKET = "submissions";
-
-/** Videos have their own bucket so the photo bucket's 10 MB image-only limit stays tight. */
-export const VIDEO_BUCKET = "submission-videos";
 
 const PHOTO_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "heic"];
 
@@ -88,12 +86,13 @@ export const getUploadUrl = async (req: Request, res: Response) => {
   // Only the extension is taken from the caller, and only from a fixed list --
   // a client-supplied path would let one user overwrite another's file.
   const requested = String(req.query.ext ?? "jpg").toLowerCase();
-  const isVideo = requested in VIDEO_TYPES;
-  const ext = isVideo || PHOTO_EXTENSIONS.includes(requested) ? requested : "jpg";
-  const bucket = isVideo ? VIDEO_BUCKET : PHOTO_BUCKET;
+  if (requested in VIDEO_TYPES) {
+    throw new ApiError(409, "Videos are uploaded another way now. Please update the app.");
+  }
+  const ext = PHOTO_EXTENSIONS.includes(requested) ? requested : "jpg";
 
   const userId = (req as any).user?.userId ?? "anonymous";
   const path = `${userId}/${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${ext}`;
 
-  res.json({ success: true, data: await signSupabaseUpload(bucket, path) });
+  res.json({ success: true, data: await signSupabaseUpload(PHOTO_BUCKET, path) });
 };

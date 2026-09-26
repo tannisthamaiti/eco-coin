@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import crypto from "crypto";
 import { ApiError } from "../../utils/api-response.js";
-import { signSupabaseUpload, VIDEO_BUCKET, VIDEO_TYPES } from "./upload.controller.js";
+import { VIDEO_TYPES } from "./upload.controller.js";
 import {
   abortMultipart,
   completeMultipart,
@@ -15,15 +15,20 @@ import {
  * Video uploads, in three steps: start, send the parts, complete.
  *
  *   POST /upload/video/start     { ext, bytes }
- *     R2 set up:     { provider: "r2", key, uploadId, partSize, parts: [{ partNumber, url }], publicUrl }
- *     otherwise:     { provider: "supabase", uploadUrl, publicUrl }   one PUT, as before
+ *                              ->  { provider: "r2", key, uploadId, partSize, parts: [{ partNumber, url }], publicUrl }
  *   PUT each part to its url, keeping the ETag the storage returns
  *   POST /upload/video/complete  { key, uploadId, parts: [{ partNumber, etag }] }  ->  { publicUrl }
  *   POST /upload/video/abort     { key, uploadId }   when the app gives up
  *
  * The file never passes through this server. The API only decides the name,
  * signs the parts and joins them, as the photo endpoint only signs.
+ *
+ * R2 ONLY. There is no second place a video can go. Without R2 set up, an
+ * upload is refused rather than quietly written somewhere else, so every video
+ * is in one store and no round points at a file the rest cannot find.
  */
+
+const NO_STORAGE = "Video storage is not set up on the server, so videos cannot be uploaded yet.";
 
 const userIdOf = (req: Request): string => (req as any).user?.userId ?? "anonymous";
 
@@ -60,10 +65,7 @@ export const startVideoUpload = async (req: Request, res: Response) => {
   const name = `${userIdOf(req)}/${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${ext}`;
 
   const r2 = r2Video();
-  if (!r2) {
-    res.json({ success: true, data: { provider: "supabase", ...(await signSupabaseUpload(VIDEO_BUCKET, name)) } });
-    return;
-  }
+  if (!r2) throw new ApiError(503, NO_STORAGE);
 
   const key = `videos/${name}`;
   const plan = await startMultipart(r2, key, contentType, bytes);
@@ -72,7 +74,7 @@ export const startVideoUpload = async (req: Request, res: Response) => {
 
 export const completeVideoUpload = async (req: Request, res: Response) => {
   const r2 = r2Video();
-  if (!r2) throw new ApiError(409, "Uploads in parts are not switched on.");
+  if (!r2) throw new ApiError(503, NO_STORAGE);
 
   const key = assertOwnKey(req, req.body?.key);
   const uploadId = requireUploadId(req.body?.uploadId);
@@ -97,6 +99,7 @@ export const completeVideoUpload = async (req: Request, res: Response) => {
 export const abortVideoUpload = async (req: Request, res: Response) => {
   const r2 = r2Video();
   if (!r2) {
+    // Nothing was opened, so nothing to cancel.
     res.json({ success: true, data: { aborted: false } });
     return;
   }

@@ -57,26 +57,10 @@ export type PreparedVideo = {
 };
 
 async function uploadPrepared(file: string, key: string): Promise<string> {
-  // Cloudflare R2 when it is set up, beside the uploaded videos; Supabase otherwise.
-  const onR2 = await putVideoObject(`prepared/${key}.mp4`, new Uint8Array(await readFile(file)), "video/mp4");
-  if (onR2) return onR2;
-
-  const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) throw new Error("storage is not configured on the server");
-
-  const objectPath = `prepared/${key}.mp4`;
-  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${BUCKET}/${objectPath}`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      apikey: SUPABASE_SERVICE_ROLE_KEY,
-      "content-type": "video/mp4",
-      "x-upsert": "true",
-    },
-    body: new Uint8Array(await readFile(file)),
-  });
-  if (!res.ok) throw new Error(`the cut video could not be stored (${res.status}): ${(await res.text()).slice(0, 200)}`);
-  return `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${objectPath}`;
+  // The cut copy goes where the videos go: Cloudflare R2, and nowhere else.
+  const stored = await putVideoObject(`prepared/${key}.mp4`, new Uint8Array(await readFile(file)), "video/mp4");
+  if (!stored) throw new Error("video storage is not set up on the server");
+  return stored;
 }
 
 /**
