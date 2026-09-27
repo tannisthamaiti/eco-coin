@@ -11,6 +11,7 @@ import { renderActivitySubmissionForm } from '../../../../../components/activiti
 import { REVIEW_REASON_LABELS, REVIEW_REASON_FOR_HOUSEHOLD, type ReviewReason } from '@repo/shared';
 import { uploadSubmissionPhoto } from '../../../../../utils/upload';
 import { uploadSubmissionVideo } from '../../../../../utils/upload-video';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 
 export default function ParticipationThreadScreen() {
   const router = useRouter();
@@ -22,6 +23,12 @@ export default function ParticipationThreadScreen() {
   const [activePhotoUrl, setActivePhotoUrl] = React.useState<string | null>(null);
   const [imageViewerVisible, setImageViewerVisible] = React.useState(false);
   const [formData, setFormData] = React.useState<Record<string, any>>({});
+  // How far the evidence has uploaded, or null when nothing is uploading.
+  // The round is only sent after the upload, so isSubmitting alone left the
+  // Submit button live for the whole upload: a second tap started a second
+  // upload of the same video, and a phone doing two at once finished neither.
+  const [uploading, setUploading] = React.useState<number | null>(null);
+  const KEEP_AWAKE = 'submission-upload';
   
   const flatListRef = React.useRef<FlatList>(null);
   
@@ -48,6 +55,9 @@ export default function ParticipationThreadScreen() {
   const history = thread?.history || [];
 
   const handleNewSubmission = async () => {
+    // One upload at a time, however many times Submit is pressed.
+    if (uploading !== null || isSubmitting) return;
+
     // Basic required field validation based on the custom form
     // Trees are a 30-second video now, with no photo.
     if (typeIdentifier === 'TREE_PLANTATION') {
@@ -77,6 +87,10 @@ export default function ParticipationThreadScreen() {
     }
 
     try {
+      setUploading(0);
+      // A 30-second video over a rural connection takes minutes. The screen
+      // locking mid-upload suspends the app and the upload dies with it.
+      await activateKeepAwakeAsync(KEEP_AWAKE);
       let finalFormData = { ...formData };
 
       // If photoBase64 exists, upload it straight to Supabase Storage
@@ -91,7 +105,7 @@ export default function ParticipationThreadScreen() {
       // The optional 30-second video goes up from the file on disk, and only
       // its URL travels with the round.
       if (finalFormData.videoUri) {
-        finalFormData.videoUrl = await uploadSubmissionVideo(finalFormData.videoUri);
+        finalFormData.videoUrl = await uploadSubmissionVideo(finalFormData.videoUri, setUploading);
       }
       delete finalFormData.videoUri;
 
@@ -115,6 +129,9 @@ export default function ParticipationThreadScreen() {
       });
     } catch (error: any) {
       Alert.alert("Upload Failed", error.message || "Failed to upload image.");
+    } finally {
+      setUploading(null);
+      deactivateKeepAwake(KEEP_AWAKE);
     }
   };
 
@@ -342,12 +359,20 @@ export default function ParticipationThreadScreen() {
           </ScrollView>
           <View style={styles.modalFooter}>
             <TouchableOpacity 
-              style={[styles.submitBtn, { backgroundColor: actTheme.primaryColor }, isSubmitting && styles.submitBtnDisabled]} 
+              style={[styles.submitBtn, { backgroundColor: actTheme.primaryColor }, (isSubmitting || uploading !== null) && styles.submitBtnDisabled]} 
               onPress={handleNewSubmission}
-              disabled={isSubmitting}
+              disabled={isSubmitting || uploading !== null}
             >
-              {isSubmitting ? (
-                <ActivityIndicator color={colors.white} />
+              {isSubmitting || uploading !== null ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <ActivityIndicator color={colors.white} />
+                  {/* Said out loud: a large video takes minutes, and a bare
+                      spinner reads as a stuck app, which is what invites a
+                      second tap. */}
+                  <Text variant="paragraph" color="white" style={{ fontWeight: '600' }}>
+                    {uploading !== null ? `Sending video ${Math.round(uploading * 100)}%` : 'Sending'}
+                  </Text>
+                </View>
               ) : (
                 <Text variant="paragraph" color="white" style={{ fontWeight: '600' }}>Submit</Text>
               )}

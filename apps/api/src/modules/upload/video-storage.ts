@@ -37,8 +37,13 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
  * about data residency as well as cost.
  */
 
-/** Every part but the last must be the same size, and at least 5 MiB. */
-export const PART_SIZE = 10 * 1024 * 1024;
+/**
+ * Every part but the last must be the same size, and at least 5 MiB, so this
+ * is the smallest R2 allows. The phone holds one part in memory at a time, as
+ * base64 text and again as bytes, so smaller parts mean a smaller peak on a
+ * cheap phone and less to send again when one fails.
+ */
+export const PART_SIZE = 5 * 1024 * 1024;
 
 /** The largest video accepted, the same as the Supabase limits it replaces. */
 export const MAX_VIDEO_UPLOAD_BYTES = 200 * 1024 * 1024;

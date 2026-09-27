@@ -97,12 +97,23 @@ async function uploadInParts(
       onProgress?.(sent.length / plan.parts.length);
     }
 
-    const done = await apiClient.post('/upload/video/complete', {
-      key: plan.key,
-      uploadId: plan.uploadId,
-      parts: sent,
-    });
-    return done.data.data.publicUrl as string;
+    // Retried like a part. Every part is already stored by now, so losing the
+    // connection on this one request would otherwise throw away the whole
+    // upload, which is exactly what happened on the first real attempt.
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= PART_ATTEMPTS; attempt++) {
+      try {
+        const done = await apiClient.post('/upload/video/complete', {
+          key: plan.key,
+          uploadId: plan.uploadId,
+          parts: sent,
+        });
+        return done.data.data.publicUrl as string;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError;
   } catch (err) {
     // Frees the parts already stored. Not awaited: the household should see the
     // error now, and a lifecycle rule on the bucket catches anything left.
