@@ -11,6 +11,16 @@ const VIDEO_TYPES: Record<string, string> = {
 /** Tries per part before the whole upload is given up. */
 const PART_ATTEMPTS = 3;
 
+/**
+ * How long one 5 MB part may take before it is given up and tried again.
+ * A stalled connection otherwise leaves the household staring at a progress
+ * figure that never moves, with nothing to do but close the app.
+ */
+const PART_TIMEOUT_MS = 120_000;
+
+/** Joining the parts is one small request; it should answer quickly. */
+const COMPLETE_TIMEOUT_MS = 30_000;
+
 type PartsPlan = {
   provider: 'r2';
   key: string;
@@ -103,11 +113,11 @@ async function uploadInParts(
     let lastError: unknown;
     for (let attempt = 1; attempt <= PART_ATTEMPTS; attempt++) {
       try {
-        const done = await apiClient.post('/upload/video/complete', {
-          key: plan.key,
-          uploadId: plan.uploadId,
-          parts: sent,
-        });
+        const done = await apiClient.post(
+          '/upload/video/complete',
+          { key: plan.key, uploadId: plan.uploadId, parts: sent },
+          { timeout: COMPLETE_TIMEOUT_MS },
+        );
         return done.data.data.publicUrl as string;
       } catch (err) {
         lastError = err;
@@ -125,8 +135,11 @@ async function uploadInParts(
 async function putPart(url: string, body: Uint8Array): Promise<string> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= PART_ATTEMPTS; attempt++) {
+    // A new controller per try: an aborted one stays aborted.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PART_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { method: 'PUT', body: body as unknown as BodyInit });
+      const res = await fetch(url, { method: 'PUT', body: body as unknown as BodyInit, signal: controller.signal });
       if (!res.ok) throw new Error(`Video upload failed on a part (${res.status}).`);
       // The storage names each stored part by its ETag; joining the parts
       // needs every one of them back.
@@ -135,6 +148,8 @@ async function putPart(url: string, body: Uint8Array): Promise<string> {
       return etag;
     } catch (err) {
       lastError = err;
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw lastError;
