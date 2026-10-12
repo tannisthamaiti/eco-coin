@@ -7,6 +7,7 @@ import WalletRouter from './modules/wallet/wallet.routes.js'
 import ActivityRouter from './modules/activity/activity.routes.js';
 import VoteRouter from './modules/vote/vote.routes.js';
 import UploadRouter from './modules/upload/upload.routes.js';
+import RecitationRouter from './modules/recitation/recitation.routes.js';
 import { ApiError } from "./utils/api-response.js";
 
 
@@ -45,6 +46,7 @@ app.use('/api/v1/wallets', WalletRouter);
 app.use('/api/v1/activities', ActivityRouter);
 app.use('/api/v1/votes', VoteRouter);
 app.use('/api/v1/upload', UploadRouter);
+app.use('/api/v1/recitations', RecitationRouter);
 
 
 // Global Error Handler Middleware

@@ -55,7 +55,17 @@ type PartsPlan = {
 export const uploadSubmissionVideo = async (
   fileUri: string,
   onProgress?: (fraction: number) => void,
-): Promise<string> => {
+): Promise<string> => (await uploadVideo(fileUri, onProgress)).publicUrl;
+
+/**
+ * The same upload, returning the storage key as well. Callers that hand the
+ * video to a server-side check (the recitation) send the key, which the API can
+ * verify belongs to the user; a public URL proves nothing about who uploaded it.
+ */
+export const uploadVideo = async (
+  fileUri: string,
+  onProgress?: (fraction: number) => void,
+): Promise<{ key: string; publicUrl: string }> => {
   const guessed = fileUri.split('?')[0]!.split('.').pop()?.toLowerCase() ?? 'mp4';
   const ext = guessed in VIDEO_TYPES ? guessed : 'mp4';
 
@@ -86,7 +96,7 @@ async function uploadInParts(
   bytes: number,
   plan: PartsPlan,
   onProgress?: (fraction: number) => void,
-): Promise<string> {
+): Promise<{ key: string; publicUrl: string }> {
   const sent: { partNumber: number; etag: string }[] = [];
   try {
     // One part at a time. Parallel parts would each hold 10 MB in memory on a
@@ -118,7 +128,7 @@ async function uploadInParts(
           { key: plan.key, uploadId: plan.uploadId, parts: sent },
           { timeout: COMPLETE_TIMEOUT_MS },
         );
-        return done.data.data.publicUrl as string;
+        return { key: plan.key, publicUrl: done.data.data.publicUrl as string };
       } catch (err) {
         lastError = err;
       }

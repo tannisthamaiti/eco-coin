@@ -42,8 +42,8 @@
         "expo-camera",
         {
           "cameraPermission": "The camera records the 30-second video of your submission.",
-          "microphonePermission": false,
-          "recordAudioAndroidPermission": false
+          "microphonePermission": "The microphone records your voice when you recite Paani Baawni.",
+          "recordAudioAndroidPermission": true
         }
       ],
       [

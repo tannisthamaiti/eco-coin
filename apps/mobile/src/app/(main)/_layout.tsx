@@ -64,8 +64,28 @@ export default function MainLayout() {
           ),
         }}
       />
+      <Tabs.Screen
+        name="admin/recitations"
+        options={{
+          title: 'Recitations',
+          href: isAdmin ? '/(main)/admin/recitations' : null,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="mic-outline" size={size} color={color} />
+          ),
+        }}
+      />
 
       {/* USER TABS */}
+      <Tabs.Screen
+        name="(user)/recitation"
+        options={{
+          title: 'Paani',
+          href: !isAdmin ? '/(main)/(user)/recitation' : null,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="water-outline" size={size} color={color} />
+          ),
+        }}
+      />
       <Tabs.Screen
         name="(user)/events/index"
         options={{
