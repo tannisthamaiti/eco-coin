@@ -45,6 +45,34 @@ export const ReviewRecitationSchema = z.object({
 });
 export type ReviewRecitationDto = z.infer<typeof ReviewRecitationSchema>;
 
+/**
+ * What the worker sends back for one claimed attempt (POST /recitations/worker/:id/result).
+ * "retry" means it could not check (a download or decode failed); the API queues the
+ * attempt again, or sends it to an officer once it has been tried too often.
+ */
+export const WorkerResultSchema = z.object({
+  outcome: z.enum(['passed', 'review', 'failed', 'retry']),
+  results: z.array(
+    z.object({
+      stanza: z.string().min(1),
+      outcome: z.enum(['pass', 'fail', 'borderline', 'error']),
+      score: z.number().optional(),
+      decoyMax: z.number().optional(),
+      seconds: z.number().optional(),
+      detail: z.string().max(500),
+    }),
+  ),
+  error: z.string().max(1000).optional(),
+});
+export type WorkerResultDto = z.infer<typeof WorkerResultSchema>;
+
+/** One job as the worker receives it: clip URLs, never storage credentials. */
+export interface WorkerJobDto {
+  id: string;
+  tries: number;
+  clips: { stanza: string; url: string }[];
+}
+
 /** What the worker wrote for one clip. */
 export interface RecitationClipResult {
   stanza: string;

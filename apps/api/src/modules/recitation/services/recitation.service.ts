@@ -8,6 +8,8 @@ import {
   type RecitationStatus,
   type ReviewRecitationDto,
   type SubmitRecitationDto,
+  type WorkerJobDto,
+  type WorkerResultDto,
 } from "@repo/shared";
 import { db } from "../../../db/index.js";
 import { ApiError } from "../../../utils/api-response.js";
@@ -148,6 +150,85 @@ export async function recitationQueue(statuses: RecitationStatus[] = ['passed', 
     accountId: a.accountId,
     clipUrls: Object.fromEntries(a.clips.map((c) => [c.stanza, r2 ? publicVideoUrl(r2, c.key) : null])),
   }));
+}
+
+// ---------- the background worker (apps/recitation-worker) ----------
+//
+// The worker never touches the database or storage credentials: it asks the API
+// for the next job and posts the result back. Whatever the database becomes, only
+// this module has to follow it.
+
+const MAX_TRIES = Number(process.env.RECITATION_MAX_TRIES ?? 3);
+const CLAIM_TIMEOUT_MIN = Number(process.env.RECITATION_CLAIM_TIMEOUT_MIN ?? 30);
+
+/**
+ * Hands out the oldest queued attempt, or one whose worker went quiet for longer
+ * than the claim timeout (a crashed worker loses nothing). An attempt claimed
+ * more than MAX_TRIES times goes to an officer instead of round again.
+ */
+export async function claimForWorker(): Promise<WorkerJobDto | null> {
+  const r2 = r2Video();
+  if (!r2) throw new ApiError(503, "Video storage is not set up, so clips cannot be handed out.");
+
+  for (let guard = 0; guard < 20; guard++) {
+    const rows = await db.execute(sql`
+      update public.recitation_attempts
+         set status = 'processing', claimed_at = now(), tries = tries + 1, updated_at = now()
+       where id = (
+         select id from public.recitation_attempts
+          where status = 'queued'
+             or (status = 'processing' and claimed_at < now() - make_interval(mins => ${CLAIM_TIMEOUT_MIN}))
+          order by submitted_at nulls last
+          limit 1
+          for update skip locked)
+      returning id, clips, tries`);
+    const row = rows[0] as { id: string; clips: { stanza: string; key: string }[]; tries: number } | undefined;
+    if (!row) return null;
+
+    if (row.tries > MAX_TRIES) {
+      await db
+        .update(recitationAttempts)
+        .set({
+          status: 'review',
+          lastError: `The checker gave up after ${MAX_TRIES} tries`,
+          claimedAt: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(recitationAttempts.id, row.id));
+      continue;
+    }
+    return {
+      id: row.id,
+      tries: row.tries,
+      clips: row.clips.map((c) => ({ stanza: c.stanza, url: publicVideoUrl(r2, c.key) })),
+    };
+  }
+  return null;
+}
+
+export async function finishFromWorker(id: string, data: WorkerResultDto): Promise<{ status: RecitationStatus }> {
+  const [attempt] = await db.select().from(recitationAttempts).where(eq(recitationAttempts.id, id));
+  if (!attempt) throw new ApiError(404, "Recitation not found");
+
+  const status: RecitationStatus =
+    data.outcome === 'retry' ? (attempt.tries < MAX_TRIES ? 'queued' : 'review') : data.outcome;
+
+  // Only the claim the worker holds can be finished; a late answer for an
+  // attempt that timed out and was handed to someone else is ignored.
+  const [updated] = await db
+    .update(recitationAttempts)
+    .set({
+      status,
+      results: data.results,
+      lastError: data.error ?? null,
+      checkedAt: new Date(),
+      claimedAt: null,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(recitationAttempts.id, id), eq(recitationAttempts.status, 'processing')))
+    .returning({ status: recitationAttempts.status });
+  if (!updated) throw new ApiError(409, "This attempt is not being checked any more.");
+  return { status: updated.status as RecitationStatus };
 }
 
 export async function reviewRecitation(adminId: string, id: string, data: ReviewRecitationDto): Promise<RecitationAttemptDto> {

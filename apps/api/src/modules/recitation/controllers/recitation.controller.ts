@@ -1,6 +1,14 @@
 import { Request, Response, NextFunction } from "express";
-import { RECITATION_STATUSES, ReviewRecitationSchema, SubmitRecitationSchema, type RecitationStatus } from "@repo/shared";
 import {
+  RECITATION_STATUSES,
+  ReviewRecitationSchema,
+  SubmitRecitationSchema,
+  WorkerResultSchema,
+  type RecitationStatus,
+} from "@repo/shared";
+import {
+  claimForWorker,
+  finishFromWorker,
   getRecitation,
   myRecitations,
   recitationQueue,
@@ -49,6 +57,23 @@ export const queue = async (req: Request, res: Response, next: NextFunction) => 
     const asked = String(req.query.status ?? "").split(",").filter(Boolean);
     const statuses = asked.filter((s): s is RecitationStatus => (RECITATION_STATUSES as readonly string[]).includes(s));
     res.json({ success: true, data: await recitationQueue(statuses.length ? statuses : undefined) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const workerClaim = async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json({ success: true, data: await claimForWorker() });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const workerResult = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const data = WorkerResultSchema.parse(req.body);
+    res.json({ success: true, data: await finishFromWorker(String(req.params.id), data) });
   } catch (error) {
     next(error);
   }
