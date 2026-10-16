@@ -32,3 +32,4 @@ export * from './checks/index.js';
 export * from './activity.dto.js';
 export * from './vote.dto.js';
 export * from './india.js';
+export * from './verifier.dto.js';

@@ -1,0 +1,23 @@
+{
+  "template": "tree_plantation",
+  "version": "v1",
+  "historyRounds": 3,
+  "system": "system.md",
+  "drives": [
+    {
+      "id": "neem-tree-drive",
+      "label": { "en": "Neem tree drive", "hi": "नीम वृक्षारोपण अभियान" },
+      "file": "drives/neem-tree-drive.md"
+    },
+    {
+      "id": "apple-tree-drive",
+      "label": { "en": "Apple tree drive", "hi": "सेब वृक्षारोपण अभियान" },
+      "file": "drives/apple-tree-drive.md"
+    },
+    {
+      "id": "afforestation-drive",
+      "label": { "en": "Afforestation drive", "hi": "वनीकरण अभियान" },
+      "file": "drives/afforestation-drive.md"
+    }
+  ]
+}
