@@ -176,6 +176,7 @@ function showApp(user) {
   $("org-panel").hidden = user.role !== "admin";
   $("login-view").hidden = true; $("app").hidden = false;
   drawHist();
+  loadOptions();
 }
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -253,8 +254,9 @@ async function loadOptions() {
     const ev = await api(`/api/event?event=${encodeURIComponent($("sub-event").value.trim())}&version=${encodeURIComponent($("org-version").value.trim())}`);
     if (!ev.publishedAt) throw new Error("This event is not published yet.");
     $("sub-option").innerHTML = ev.options.map((o) => `<option value="${o.id}">${o.label.en}${o.label.hi ? " · " + o.label.hi : ""}</option>`).join("");
-    say($("sub-status"), `${ev.options.length} options loaded.`);
-  } catch (e) { say($("sub-status"), e.message, true); }
+    say($("sub-status"), `${ev.options.length} options loaded. Choose one, add photos or a video, then submit.`);
+    return true;
+  } catch (e) { say($("sub-status"), e.message, true); return false; }
 }
 $("load-options").onclick = loadOptions;
 
@@ -365,7 +367,8 @@ $("submit").onclick = async () => {
   const btn = $("submit");
   btn.disabled = true; $("result").innerHTML = "";
   try {
-    if (!$("sub-option").value) throw new Error("Load the event's options and choose one first.");
+    if (!$("sub-option").value && !(await loadOptions())) return;
+    if (!$("sub-option").value) throw new Error("Choose a drive option first.");
     say($("sub-status"), photos.length ? "Uploading photos..." : "Sending...");
     const photoUrls = [];
     for (const p of photos) photoUrls.push((await api("/api/upload", { method: "POST", body: JSON.stringify({ dataUrl: p }) })).url);
