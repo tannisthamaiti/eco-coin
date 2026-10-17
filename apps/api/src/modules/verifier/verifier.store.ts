@@ -120,6 +120,24 @@ export function verifierPrefix(): string {
   return p === "" || p.endsWith("/") ? p : `${p}/`;
 }
 
+/** The raw R2 client and bucket from the environment, for signed direct uploads; null when not set up. */
+export function verifierR2FromEnv(): { client: S3Client; bucket: string } | null {
+  const e = process.env;
+  const bucket = e.VERIFIER_R2_BUCKET;
+  const endpoint = e.R2_ENDPOINT || (e.R2_ACCOUNT_ID ? `https://${e.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : "");
+  const accessKeyId = e.VERIFIER_R2_ACCESS_KEY_ID || e.R2_ACCESS_KEY_ID;
+  const secretAccessKey = e.VERIFIER_R2_SECRET_ACCESS_KEY || e.R2_SECRET_ACCESS_KEY;
+  if (!bucket || !endpoint || !accessKeyId || !secretAccessKey) return null;
+  return {
+    bucket,
+    client: new S3Client({
+      region: "auto", endpoint, credentials: { accessKeyId, secretAccessKey },
+      // R2 rejects the SDK's default request checksums (same as video-storage.ts).
+      requestChecksumCalculation: "WHEN_REQUIRED", responseChecksumValidation: "WHEN_REQUIRED",
+    }),
+  };
+}
+
 let cached: VerifierStore | null | undefined;
 
 /**
@@ -129,23 +147,7 @@ let cached: VerifierStore | null | undefined;
  */
 export function verifierStoreFromEnv(): VerifierStore | null {
   if (cached !== undefined) return cached;
-  const e = process.env;
-  const bucket = e.VERIFIER_R2_BUCKET;
-  const endpoint = e.R2_ENDPOINT || (e.R2_ACCOUNT_ID ? `https://${e.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : "");
-  const accessKeyId = e.VERIFIER_R2_ACCESS_KEY_ID || e.R2_ACCESS_KEY_ID;
-  const secretAccessKey = e.VERIFIER_R2_SECRET_ACCESS_KEY || e.R2_SECRET_ACCESS_KEY;
-  if (!bucket || !endpoint || !accessKeyId || !secretAccessKey) {
-    cached = null;
-    return cached;
-  }
-  const client = new S3Client({
-    region: "auto",
-    endpoint,
-    credentials: { accessKeyId, secretAccessKey },
-    // R2 rejects the SDK's default request checksums (same as video-storage.ts).
-    requestChecksumCalculation: "WHEN_REQUIRED",
-    responseChecksumValidation: "WHEN_REQUIRED",
-  });
-  cached = new PrefixedStore(new R2VerifierStore(client, bucket), verifierPrefix());
+  const r2 = verifierR2FromEnv();
+  cached = r2 ? new PrefixedStore(new R2VerifierStore(r2.client, r2.bucket), verifierPrefix()) : null;
   return cached;
 }

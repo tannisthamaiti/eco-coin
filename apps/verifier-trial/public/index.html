@@ -324,6 +324,43 @@ function shrink(file, max = 1280) {
   });
 }
 
+// Sends the original video straight to R2 in 10 MB parts (it never passes through
+// Vercel), 3 parts at a time, retrying each part up to 3 times. Returns its address.
+async function uploadVideoToR2(file) {
+  const type = file.type || "video/mp4";
+  const start = await api("/api/video-upload?action=start", { method: "POST", body: JSON.stringify({ type, bytes: file.size }) });
+  const { key, uploadId, partSize, parts } = start;
+  const done = [];
+  let sent = 0, next = 0;
+  const sendPart = async (p) => {
+    const blob = file.slice((p.partNumber - 1) * partSize, p.partNumber * partSize);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const r = await fetch(p.url, { method: "PUT", body: blob });
+        const etag = r.headers.get("ETag");
+        if (!r.ok) throw new Error(`part ${p.partNumber}: ${r.status}`);
+        if (!etag) throw new Error("the bucket does not share upload receipts (CORS ETag)");
+        done.push({ partNumber: p.partNumber, etag });
+        sent += blob.size;
+        say($("sub-status"), `Uploading the video... ${Math.round((100 * sent) / file.size)}%`);
+        return;
+      } catch (e) {
+        if (attempt >= 3) throw e;
+        await new Promise((ok) => setTimeout(ok, 1000 * attempt));
+      }
+    }
+  };
+  try {
+    say($("sub-status"), "Uploading the video... 0%");
+    await Promise.all([0, 1, 2].map(async () => { while (next < parts.length) await sendPart(parts[next++]); }));
+    done.sort((a, b) => a.partNumber - b.partNumber);
+    return (await api("/api/video-upload?action=complete", { method: "POST", body: JSON.stringify({ key, uploadId, parts: done }) })).url;
+  } catch (e) {
+    api("/api/video-upload?action=abort", { method: "POST", body: JSON.stringify({ key, uploadId }) }).catch(() => {});
+    throw e.message === "Failed to fetch" ? new Error("the bucket blocked the upload (CORS not set)") : e;
+  }
+}
+
 $("submit").onclick = async () => {
   const btn = $("submit");
   btn.disabled = true; $("result").innerHTML = "";
@@ -333,11 +370,17 @@ $("submit").onclick = async () => {
     const photoUrls = [];
     for (const p of photos) photoUrls.push((await api("/api/upload", { method: "POST", body: JSON.stringify({ dataUrl: p }) })).url);
     let videoUrl = "";
-    if (video && video.file.size <= 4.4 * 1048576) {
-      say($("sub-status"), "Uploading the video...");
-      const r = await fetch("/api/video", { method: "POST", headers: { "Content-Type": video.file.type || "video/mp4" }, body: video.file, credentials: "same-origin" });
-      const d = await r.json().catch(() => ({}));
-      if (r.ok) videoUrl = d.url; else say($("sub-status"), `The video was not kept (${d.message || r.status}); its frames are still checked.`);
+    if (video) {
+      try { videoUrl = await uploadVideoToR2(video.file); }
+      catch (e) {
+        // Small clips can still go through the trial itself if the direct route fails.
+        if (video.file.size <= 4.4 * 1048576) {
+          const r = await fetch("/api/video", { method: "POST", headers: { "Content-Type": video.file.type || "video/mp4" }, body: video.file, credentials: "same-origin" });
+          const d = await r.json().catch(() => ({}));
+          if (r.ok) videoUrl = d.url;
+        }
+        if (!videoUrl) say($("sub-status"), `The video was not kept (${e.message}); its frames are still checked.`);
+      }
     }
     say($("sub-status"), "Checking with the LLM. This takes a few seconds...");
     const envelope = {
