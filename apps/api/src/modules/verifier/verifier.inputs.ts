@@ -7,6 +7,8 @@ export interface PastRecord {
   submittedAt: string;
   summary: Record<string, unknown>;
   reasons: string[];
+  /** v2: the count the model gave that round, so a jump stands out. */
+  count?: number | null;
 }
 
 export interface BuiltInputs {
@@ -58,7 +60,7 @@ const treePlantationV1: InputBuilder = ({ envelope, option, history }) => {
       option: JSON.stringify({ name: option.label.en, lookFor: option.description }, null, 2),
       submission: JSON.stringify(submission, null, 2),
       history: history.length
-        ? JSON.stringify(history.map((h) => ({ seqNum: h.seqNum, submittedAt: h.submittedAt, ...h.summary })), null, 2)
+        ? JSON.stringify(history.map((h) => ({ seqNum: h.seqNum, submittedAt: h.submittedAt, ...h.summary, ...(typeof h.count === "number" ? { count: h.count } : {}) })), null, 2)
         : "[] (this is the first checked submission of this participation)",
     },
     imageUrls: Array.isArray(d.photoUrls) ? d.photoUrls.filter((u): u is string => typeof u === "string").slice(0, 3) : [],

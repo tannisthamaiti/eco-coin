@@ -255,7 +255,7 @@ export function createVerifier(deps: VerifierDeps) {
       if (verdict?.result !== "PASS") continue;
       const stored = await readJson<Stored>(k);
       if (!stored) continue;
-      out.push({ key: k, seqNum: seq, submittedAt: stored.submittedAt, summary: summarise(stored.envelope), reasons: verdict.reasons });
+      out.push({ key: k, seqNum: seq, submittedAt: stored.submittedAt, summary: summarise(stored.envelope), reasons: verdict.reasons, count: verdict.count });
     }
     return out.reverse(); // oldest first
   }
