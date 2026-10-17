@@ -391,15 +391,7 @@ $("submit").onclick = async () => {
     let videoUrl = "";
     if (video) {
       try { videoUrl = await uploadVideoToR2(video.file); }
-      catch (e) {
-        // Small clips can still go through the trial itself if the direct route fails.
-        if (video.file.size <= 4.4 * 1048576) {
-          const r = await fetch("/api/video", { method: "POST", headers: { "Content-Type": video.file.type || "video/mp4" }, body: video.file, credentials: "same-origin" });
-          const d = await r.json().catch(() => ({}));
-          if (r.ok) videoUrl = d.url;
-        }
-        if (!videoUrl) say($("sub-status"), `The video was not kept (${e.message}); its frames are still checked.`);
-      }
+      catch (e) { say($("sub-status"), `The video was not kept (${e.message}); its frames are still checked.`); }
     }
     say($("sub-status"), "Checking with the LLM. This takes a few seconds...");
     const envelope = {
