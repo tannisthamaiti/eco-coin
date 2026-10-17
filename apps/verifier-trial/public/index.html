@@ -87,7 +87,7 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
       <h2 id="org-h">1 · Organiser: event and drive options</h2>
       <div class="row">
         <label for="org-event">Event id (type a new one, or pick a previous one)<input id="org-event" value="trial-event-1" list="event-list" autocomplete="off"><datalist id="event-list"></datalist></label>
-        <label for="org-version">Activity version<input id="org-version" value="v1"></label>
+        <label for="org-version">Activity version<input id="org-version" value="v2"></label>
       </div>
       <div id="options" style="display:flex;flex-direction:column;gap:8px"></div>
       <div class="actions">
@@ -198,7 +198,7 @@ function optionRow(o = { id: "", label: { en: "", hi: "" }, description: "" }, i
     <label>Name (English)<input data-k="en" value=""></label>
     <label>Name (Hindi)<input data-k="hi" value=""></label>
     <button class="ghost" type="button" aria-label="Remove option">Remove</button>
-    <label style="grid-column:1/-1">What a genuine submission shows<textarea data-k="description"></textarea></label>`;
+    <label style="grid-column:1/-1">Instructions for the LLM: what the plants look like, and what to count or check<textarea data-k="description" placeholder="e.g. Eggplant (brinjal) plants growing in a field or kitchen garden: broad fuzzy grey-green leaves, purple flowers or fruit. Count the eggplant plants."></textarea></label>`;
   div.querySelector('[data-k="id"]').value = o.id;
   div.querySelector('[data-k="en"]').value = o.label.en;
   div.querySelector('[data-k="hi"]').value = o.label.hi || "";
@@ -424,10 +424,11 @@ function show(r, envelope) {
   div.className = `verdict ${v.result}`;
   div.innerHTML = `<span class="pill"></span><ul></ul><span class="meta"></span>`;
   div.querySelector(".pill").textContent = `${v.result} · score ${v.score.toFixed(2)}`;
-  v.reasons.forEach((t) => { const li = document.createElement("li"); li.textContent = t; div.querySelector("ul").appendChild(li); });
+  if (typeof v.count === "number") div.querySelector(".pill").textContent += ` · count ${v.count}`;
+  [...v.reasons, ...(v.findings ?? []).map((f) => `Found: ${f}`)].forEach((t) => { const li = document.createElement("li"); li.textContent = t; div.querySelector("ul").appendChild(li); });
   div.querySelector(".meta").textContent = `model ${v.model} · prompt ${v.promptSha256.slice(0, 12)} · option ${v.optionSha256.slice(0, 12)} · history used: ${v.historyKeys.length}`;
   $("result").appendChild(div);
-  remember({ e: envelope.meta.eventId, o: envelope.meta.optionId, p: envelope.meta.participationId, s: envelope.meta.seqNum, r: v.result, sc: v.score, why: v.reasons.join(" ") });
+  remember({ e: envelope.meta.eventId, o: envelope.meta.optionId, p: envelope.meta.participationId, s: envelope.meta.seqNum, r: v.result, sc: v.score, why: (typeof v.count === "number" ? `Count ${v.count}. ` : "") + v.reasons.join(" ") });
 }
 
 // ---------- results list (this browser only)

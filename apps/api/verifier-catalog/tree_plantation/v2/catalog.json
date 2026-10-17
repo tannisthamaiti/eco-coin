@@ -1,0 +1,7 @@
+{
+  "template": "tree_plantation",
+  "version": "v2",
+  "historyRounds": 3,
+  "system": "system.md",
+  "master": "master.md"
+}

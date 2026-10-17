@@ -22,7 +22,11 @@ export const EventOptionSchema = z.object({
     en: z.string().min(1, 'The option needs an English name').max(80),
     hi: z.string().max(80).default(''),
   }),
-  /** What the check should look for, in plain words. Goes into the master prompt as data. */
+  /**
+   * What the check should look for, in plain words. In v1 it goes into the
+   * master prompt as data; from v2 it is the organiser's instruction for this
+   * drive (only admins can write it), e.g. "count the eggplant plants".
+   */
   description: z.string().min(10, 'Describe what a genuine submission shows (10+ characters)').max(1000),
 });
 export type EventOption = z.infer<typeof EventOptionSchema>;
@@ -49,6 +53,10 @@ export const LlmVerdictSchema = z.object({
   result: z.enum(['PASS', 'FAIL', 'UNCERTAIN']),
   score: z.number().min(0).max(1),
   reasons: z.array(z.string().min(1).max(300)).min(1).max(5),
+  /** v2: how many plants the frames show, when the organiser asked for a count. */
+  count: z.number().int().min(0).nullable().optional(),
+  /** v2: short answers to the organiser's other instructions. */
+  findings: z.array(z.string().min(1).max(300)).max(5).optional(),
 });
 export type LlmVerdict = z.infer<typeof LlmVerdictSchema>;
 

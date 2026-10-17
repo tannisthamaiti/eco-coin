@@ -65,6 +65,16 @@ const treePlantationV1: InputBuilder = ({ envelope, option, history }) => {
   };
 };
 
+/**
+ * Tree plantation (any plant drive), version v2. The organiser's text for the
+ * option is an instruction, not data: only admins write it. The user's
+ * submission and history stay in data blocks.
+ */
+const treePlantationV2: InputBuilder = (input) => {
+  const v1 = treePlantationV1(input);
+  return { ...v1, vars: { ...v1.vars, option: input.option.label.en, instructions: input.option.description } };
+};
+
 /** What a stored submission contributes to the history of later ones. */
 export function summarise(envelope: SubmissionEnvelope): Record<string, unknown> {
   const d = envelope.data;
@@ -80,6 +90,7 @@ export function summarise(envelope: SubmissionEnvelope): Record<string, unknown>
 /** Keyed "<template>@<version>". A new version that changes inputs adds a new builder here. */
 const BUILDERS: Record<string, InputBuilder> = {
   "tree_plantation@v1": treePlantationV1,
+  "tree_plantation@v2": treePlantationV2,
 };
 
 export function inputBuilderFor(template: string, version: string): InputBuilder | undefined {
