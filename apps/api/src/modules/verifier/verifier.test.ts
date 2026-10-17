@@ -114,6 +114,15 @@ describe("submissions", () => {
     expect(calls[0]!.system).toBe(calls[1]!.system);
   });
 
+  test("species and tree count are left out when the app does not ask for them", async () => {
+    const { judge, calls } = judgeReturning(PASS);
+    const { v } = await ready({ judge });
+    await v.submit("user1", "tree_plantation", "v1", envelope(1, "neem-tree-drive", { species: undefined, treeCount: undefined }));
+    await v.idle();
+    const sub = /<submission>([\s\S]*?)<\/submission>/.exec(text(calls[0]!))![1]!;
+    expect(sub).not.toMatch(/species|treeCount/);
+  });
+
   test("the same submission sent twice is checked once", async () => {
     const { judge, calls } = judgeReturning(PASS);
     const { v } = await ready({ judge });

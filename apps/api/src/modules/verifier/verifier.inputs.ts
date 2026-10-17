@@ -24,6 +24,11 @@ export type InputBuilder = (args: {
 
 const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+/** Species and tree count are optional: when the app does not ask for them the drive option alone sets what to look for. */
+const claims = (d: Record<string, unknown>) => {
+  const species = str(d.species, 80), treeCount = num(d.treeCount);
+  return { ...(species ? { species } : {}), ...(treeCount !== null && treeCount > 0 ? { treeCount } : {}) };
+};
 
 /**
  * Tree plantation, version v1. A pure function: the same submission, option and
@@ -39,8 +44,7 @@ const treePlantationV1: InputBuilder = ({ envelope, option, history }) => {
   const loc = (d.location ?? {}) as Record<string, unknown>;
   const submission = {
     seqNum: envelope.meta.seqNum,
-    species: str(d.species, 80),
-    treeCount: num(d.treeCount),
+    ...claims(d),
     plantedOn: str(d.plantedOn, 30),
     location: { lat: num(loc.lat), lng: num(loc.lng) },
     photos: Array.isArray(d.photoUrls) ? Math.min(d.photoUrls.length, 3) : 0,
@@ -67,8 +71,7 @@ export function summarise(envelope: SubmissionEnvelope): Record<string, unknown>
   const loc = (d.location ?? {}) as Record<string, unknown>;
   return {
     optionId: envelope.meta.optionId,
-    species: str(d.species, 80),
-    treeCount: num(d.treeCount),
+    ...claims(d),
     plantedOn: str(d.plantedOn, 30),
     location: { lat: num(loc.lat), lng: num(loc.lng) },
   };

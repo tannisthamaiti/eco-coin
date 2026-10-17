@@ -116,8 +116,6 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
         <label for="sub-seq">Submission number (seqNum)<input id="sub-seq" type="number" min="1" value="1"></label>
       </div>
       <div class="row">
-        <label for="sub-species">Species<input id="sub-species" value="neem"></label>
-        <label for="sub-count">Tree count<input id="sub-count" type="number" min="0" value="2"></label>
         <label for="sub-date">Planted on<input id="sub-date" type="date"></label>
       </div>
       <div class="row">
@@ -407,7 +405,7 @@ $("submit").onclick = async () => {
     const envelope = {
       meta: { eventId: $("sub-event").value.trim(), activityVersion: $("org-version").value.trim(), participationId: $("sub-part").value.trim(),
               seqNum: Number($("sub-seq").value), optionId: $("sub-option").value },
-      data: { species: $("sub-species").value.trim(), treeCount: Number($("sub-count").value), plantedOn: $("sub-date").value,
+      data: { plantedOn: $("sub-date").value,
               location: { lat: Number($("sub-lat").value), lng: Number($("sub-lng").value) }, notes: $("sub-notes").value.trim(), photoUrls,
               ...(video ? { media: `${photoUrls.length} frames from a ${Math.round(video.seconds)}-second video`, videoUrl } : {}) },
     };
