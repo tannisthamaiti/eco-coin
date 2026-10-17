@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Verifier Trial</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: two working panels (organiser, participant) above a results list; one column on phones */
+:root {
+  --bg: #f6f7f4; --panel: #fff; --fg: #1f2521; --muted: #5e6860; --rule: #d7ddd5; --accent: #2f6b4f; --accent-soft: #dcebe2;
+  --pass: #2f6b4f; --pass-soft: #dcebe2; --fail: #a33a2a; --fail-soft: #f6dfda; --unc: #9a6a0c; --unc-soft: #fbefd2;
+  --font: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #141815; --panel: #1b201c; --fg: #e4e9e4; --muted: #9ba79d; --rule: #2f3731; --accent: #7cc4a0; --accent-soft: #1f3a2c;
+    --pass: #7cc4a0; --pass-soft: #1f3a2c; --fail: #e89384; --fail-soft: #3a1f1a; --unc: #e2b04a; --unc-soft: #3a2e12; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font); }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 24px 16px 56px; display: flex; flex-direction: column; gap: 18px; }
+h1 { margin: 0; font-size: 1.5rem; }
+h2 { margin: 0; font-size: 1.1rem; }
+.eyebrow { font: 500 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.muted { color: var(--muted); font-size: 14px; }
+.grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); min-width: 0; }
+input, textarea, select { font: 14px var(--font); color: var(--fg); background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 9px; width: 100%; }
+textarea { min-height: 64px; resize: vertical; }
+.row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.opt { border: 1px solid var(--rule); border-radius: 8px; padding: 10px; display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto; align-items: end; }
+.opt textarea { grid-column: 1 / -1; }
+@media (max-width: 600px) { .opt { grid-template-columns: minmax(0, 1fr); } }
+button { font: 600 14px var(--font); border-radius: 999px; border: 1px solid var(--accent); padding: 8px 16px; cursor: pointer; background: var(--accent); color: var(--panel); }
+button.ghost { background: transparent; color: var(--accent); }
+button:disabled { opacity: .5; cursor: progress; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.status { font-size: 13px; color: var(--muted); min-height: 1.2em; }
+.status.err { color: var(--fail); }
+.confirm { border: 1px solid var(--unc); background: var(--unc-soft); border-radius: 8px; padding: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 14px; }
+.verdict { border-radius: 10px; padding: 14px; border: 1.5px solid; display: flex; flex-direction: column; gap: 8px; }
+.verdict.PASS { border-color: var(--pass); background: var(--pass-soft); }
+.verdict.FAIL { border-color: var(--fail); background: var(--fail-soft); }
+.verdict.UNCERTAIN { border-color: var(--unc); background: var(--unc-soft); }
+.pill { font: 600 13px var(--mono); }
+.verdict ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.meta { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table-box { overflow-x: auto; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
+.thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--rule); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="eyebrow">eco-coin · mini-app verifier · trial</span>
+    <h1>Verifier Trial</h1>
+    <p class="muted">Set up an event's drive options as the organiser, then submit as a participant and see what the LLM decides. Data goes to the R2 trial folder. <span id="health"></span></p>
+  </header>
+
+  <div class="grid">
+    <section class="panel" aria-labelledby="org-h">
+      <h2 id="org-h">1 · Organiser: event and drive options</h2>
+      <div class="row">
+        <label for="org-event">Event id<input id="org-event" value="trial-event-1"></label>
+        <label for="org-version">Activity version<input id="org-version" value="v1"></label>
+      </div>
+      <div id="options" style="display:flex;flex-direction:column;gap:8px"></div>
+      <div class="actions">
+        <button class="ghost" id="add-opt" type="button">Add option</button>
+        <button class="ghost" id="load-event" type="button">Load event</button>
+        <button id="save-event" type="button">Save draft</button>
+        <button id="publish-event" type="button">Publish</button>
+      </div>
+      <div id="publish-confirm" class="confirm" hidden>
+        Publishing locks these options for this event. Submissions are judged against them from now on.
+        <button id="publish-yes" type="button">Publish now</button>
+        <button class="ghost" id="publish-no" type="button">Cancel</button>
+      </div>
+      <p class="status" id="org-status" role="status"></p>
+    </section>
+
+    <section class="panel" aria-labelledby="sub-h">
+      <h2 id="sub-h">2 · Participant: submit</h2>
+      <div class="row">
+        <label for="sub-event">Event id<input id="sub-event" value="trial-event-1"></label>
+        <label for="sub-option">Drive option<select id="sub-option"><option value="">Load the event's options</option></select></label>
+      </div>
+      <div class="actions"><button class="ghost" id="load-options" type="button">Load options</button></div>
+      <div class="row">
+        <label for="sub-part">Participation id<input id="sub-part" value="part-1"></label>
+        <label for="sub-seq">Submission number (seqNum)<input id="sub-seq" type="number" min="1" value="1"></label>
+      </div>
+      <div class="row">
+        <label for="sub-species">Species<input id="sub-species" value="neem"></label>
+        <label for="sub-count">Tree count<input id="sub-count" type="number" min="0" value="2"></label>
+        <label for="sub-date">Planted on<input id="sub-date" type="date"></label>
+      </div>
+      <div class="row">
+        <label for="sub-lat">Latitude<input id="sub-lat" type="number" step="any" value="23.34"></label>
+        <label for="sub-lng">Longitude<input id="sub-lng" type="number" step="any" value="85.31"></label>
+      </div>
+      <label for="sub-notes">Notes<textarea id="sub-notes" placeholder="Optional"></textarea></label>
+      <label for="sub-photos">Photos (up to 3, shrunk before upload)<input id="sub-photos" type="file" accept="image/*" multiple></label>
+      <div class="thumbs" id="thumbs"></div>
+      <div class="actions"><button id="submit" type="button">Submit and check</button></div>
+      <p class="status" id="sub-status" role="status"></p>
+      <div id="result"></div>
+    </section>
+  </div>
+
+  <section class="panel" aria-labelledby="hist-h">
+    <h2 id="hist-h">3 · Results in this browser</h2>
+    <div class="table-box"><table>
+      <thead><tr><th>Event</th><th>Option</th><th>Participation</th><th>#</th><th>Result</th><th>Score</th><th>Reasons</th></tr></thead>
+      <tbody id="hist"><tr><td colspan="7" class="muted">Nothing submitted yet. Results you submit appear here.</td></tr></tbody>
+    </table></div>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const EXAMPLE = [
+  { id: "neem-tree-drive", label: { en: "Neem tree drive", hi: "नीम वृक्षारोपण अभियान" },
+    description: "Neem saplings (Azadirachta indica) planted in the ground. Neem has compound leaves with narrow, toothed leaflets along a central stalk. Local names such as nimb are fine." },
+  { id: "apple-tree-drive", label: { en: "Apple tree drive", hi: "सेब वृक्षारोपण अभियान" },
+    description: "Grafted apple saplings (Malus domestica) planted in an orchard: a thin woody stem, often a visible graft joint near the base and a stake. Usually in the hills (Himachal Pradesh, Jammu and Kashmir, Uttarakhand); a plains location should lower confidence." },
+  { id: "afforestation-drive", label: { en: "Afforestation drive", hi: "वनीकरण अभियान" },
+    description: "Several native tree saplings planted on open, degraded or community land, in pits or rows. Mixed species are expected. Ornamental pot plants, garden lawns or only shrubs and flowers do not count." },
+];
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || `The server answered ${res.status}.`);
+  return data;
+}
+function say(el, text, err = false) { el.textContent = text; el.classList.toggle("err", err); }
+
+// ---------- organiser
+function optionRow(o = { id: "", label: { en: "", hi: "" }, description: "" }, i) {
+  const div = document.createElement("div");
+  div.className = "opt";
+  div.innerHTML = `
+    <label>Option id<input data-k="id" value=""></label>
+    <label>Name (English)<input data-k="en" value=""></label>
+    <label>Name (Hindi)<input data-k="hi" value=""></label>
+    <button class="ghost" type="button" aria-label="Remove option">Remove</button>
+    <label style="grid-column:1/-1">What a genuine submission shows<textarea data-k="description"></textarea></label>`;
+  div.querySelector('[data-k="id"]').value = o.id;
+  div.querySelector('[data-k="en"]').value = o.label.en;
+  div.querySelector('[data-k="hi"]').value = o.label.hi || "";
+  div.querySelector('[data-k="description"]').value = o.description;
+  div.querySelectorAll("input,textarea").forEach((el, j) => el.id = `opt-${i}-${j}`);
+  div.querySelector("button").onclick = () => div.remove();
+  return div;
+}
+function setOptions(list) { const box = $("options"); box.innerHTML = ""; list.forEach((o, i) => box.appendChild(optionRow(o, i))); }
+function readOptions() {
+  return [...$("options").children].map((d) => ({
+    id: d.querySelector('[data-k="id"]').value.trim(),
+    label: { en: d.querySelector('[data-k="en"]').value.trim(), hi: d.querySelector('[data-k="hi"]').value.trim() },
+    description: d.querySelector('[data-k="description"]').value.trim(),
+  }));
+}
+const evQs = () => `event=${encodeURIComponent($("org-event").value.trim())}&version=${encodeURIComponent($("org-version").value.trim())}`;
+
+$("add-opt").onclick = () => $("options").appendChild(optionRow(undefined, Date.now()));
+$("load-event").onclick = async () => {
+  try {
+    const ev = await api(`/api/event?${evQs()}`);
+    setOptions(ev.options);
+    say($("org-status"), ev.publishedAt ? `Published ${new Date(ev.publishedAt).toLocaleString()}. Options are locked.` : "Draft loaded.");
+  } catch (e) { say($("org-status"), e.message, true); }
+};
+$("save-event").onclick = async () => {
+  try {
+    await api(`/api/event?${evQs()}`, { method: "PUT", body: JSON.stringify({ options: readOptions() }) });
+    say($("org-status"), "Draft saved. Publish it so participants can choose these options.");
+  } catch (e) { say($("org-status"), e.message, true); }
+};
+$("publish-event").onclick = () => { $("publish-confirm").hidden = false; };
+$("publish-no").onclick = () => { $("publish-confirm").hidden = true; };
+$("publish-yes").onclick = async () => {
+  $("publish-confirm").hidden = true;
+  try {
+    await api(`/api/event?${evQs()}`, { method: "PUT", body: JSON.stringify({ options: readOptions() }) }).catch((e) => {
+      if (!/published/.test(e.message)) throw e;
+    });
+    await api(`/api/event?${evQs()}&action=publish`, { method: "POST" });
+    say($("org-status"), "Published. The options are locked for this event.");
+    $("sub-event").value = $("org-event").value;
+    loadOptions();
+  } catch (e) { say($("org-status"), e.message, true); }
+};
+
+// ---------- participant
+async function loadOptions() {
+  try {
+    const ev = await api(`/api/event?event=${encodeURIComponent($("sub-event").value.trim())}&version=${encodeURIComponent($("org-version").value.trim())}`);
+    if (!ev.publishedAt) throw new Error("This event is not published yet.");
+    $("sub-option").innerHTML = ev.options.map((o) => `<option value="${o.id}">${o.label.en}${o.label.hi ? " · " + o.label.hi : ""}</option>`).join("");
+    say($("sub-status"), `${ev.options.length} options loaded.`);
+  } catch (e) { say($("sub-status"), e.message, true); }
+}
+$("load-options").onclick = loadOptions;
+
+let photos = [];
+$("sub-photos").onchange = async (e) => {
+  photos = [];
+  $("thumbs").innerHTML = "";
+  for (const file of [...e.target.files].slice(0, 3)) {
+    const dataUrl = await shrink(file);
+    photos.push(dataUrl);
+    const img = document.createElement("img"); img.src = dataUrl; img.alt = "Selected photo"; $("thumbs").appendChild(img);
+  }
+};
+function shrink(file, max = 1280) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      let q = 0.82, url = c.toDataURL("image/jpeg", q);
+      while (url.length > 1.3e6 && q > 0.4) { q -= 0.1; url = c.toDataURL("image/jpeg", q); }
+      URL.revokeObjectURL(img.src); resolve(url);
+    };
+    img.onerror = () => reject(new Error("That file could not be read as a photo."));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+$("submit").onclick = async () => {
+  const btn = $("submit");
+  btn.disabled = true; $("result").innerHTML = "";
+  try {
+    if (!$("sub-option").value) throw new Error("Load the event's options and choose one first.");
+    say($("sub-status"), photos.length ? "Uploading photos..." : "Sending...");
+    const photoUrls = [];
+    for (const p of photos) photoUrls.push((await api("/api/upload", { method: "POST", body: JSON.stringify({ dataUrl: p }) })).url);
+    say($("sub-status"), "Checking with the LLM. This takes a few seconds...");
+    const envelope = {
+      meta: { eventId: $("sub-event").value.trim(), activityVersion: $("org-version").value.trim(), participationId: $("sub-part").value.trim(),
+              seqNum: Number($("sub-seq").value), optionId: $("sub-option").value },
+      data: { species: $("sub-species").value.trim(), treeCount: Number($("sub-count").value), plantedOn: $("sub-date").value,
+              location: { lat: Number($("sub-lat").value), lng: Number($("sub-lng").value) }, notes: $("sub-notes").value.trim(), photoUrls },
+    };
+    const r = await api("/api/submit", { method: "POST", body: JSON.stringify(envelope) });
+    show(r, envelope);
+    say($("sub-status"), r.created ? "Checked." : "This submission was already sent; here is its stored result.");
+    if (r.created) $("sub-seq").value = envelope.meta.seqNum + 1;
+  } catch (e) { say($("sub-status"), e.message, true); }
+  finally { btn.disabled = false; }
+};
+
+function show(r, envelope) {
+  if (r.status !== "checked") { $("result").innerHTML = `<p class="muted">Still checking. Submit the same details again in a moment to see the result.</p>`; return; }
+  const v = r.verdict;
+  const div = document.createElement("div");
+  div.className = `verdict ${v.result}`;
+  div.innerHTML = `<span class="pill"></span><ul></ul><span class="meta"></span>`;
+  div.querySelector(".pill").textContent = `${v.result} · score ${v.score.toFixed(2)}`;
+  v.reasons.forEach((t) => { const li = document.createElement("li"); li.textContent = t; div.querySelector("ul").appendChild(li); });
+  div.querySelector(".meta").textContent = `model ${v.model} · prompt ${v.promptSha256.slice(0, 12)} · option ${v.optionSha256.slice(0, 12)} · history used: ${v.historyKeys.length}`;
+  $("result").appendChild(div);
+  remember({ e: envelope.meta.eventId, o: envelope.meta.optionId, p: envelope.meta.participationId, s: envelope.meta.seqNum, r: v.result, sc: v.score, why: v.reasons.join(" ") });
+}
+
+// ---------- results list (this browser only)
+function loadHist() { try { return JSON.parse(localStorage.getItem("verifier-trial-results") || "[]"); } catch { return []; } }
+function remember(row) {
+  const rows = loadHist().filter((x) => !(x.e === row.e && x.p === row.p && x.s === row.s));
+  rows.unshift(row);
+  try { localStorage.setItem("verifier-trial-results", JSON.stringify(rows.slice(0, 50))); } catch {}
+  drawHist();
+}
+function drawHist() {
+  const rows = loadHist();
+  if (!rows.length) return;
+  $("hist").innerHTML = "";
+  for (const x of rows) {
+    const tr = document.createElement("tr");
+    [x.e, x.o, x.p, x.s, x.r, x.sc.toFixed(2), x.why].forEach((v) => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
+    $("hist").appendChild(tr);
+  }
+}
+
+$("sub-date").value = new Date().toISOString().slice(0, 10);
+setOptions(EXAMPLE);
+drawHist();
+api("/api/health").then((h) => {
+  const missing = [!h.storage && "R2 settings", !h.llm && "CEREBRAS_API_KEY"].filter(Boolean);
+  $("health").textContent = missing.length ? `Not ready: add ${missing.join(" and ")} in Vercel.` : `Ready · index: ${h.index}.`;
+}).catch(() => {});
+</script>
+</body>
+</html>
