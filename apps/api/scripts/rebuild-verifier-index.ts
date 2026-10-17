@@ -6,11 +6,12 @@
  *
  * R2 is the record, so this is safe to run any time: after creating the
  * database, after a failed index write, or to check the two agree.
- * Needs VERIFIER_R2_BUCKET (+ R2 credentials) and DATABASE_URL in .env.
+ * Needs VERIFIER_R2_BUCKET (+ R2 credentials) and the index settings in .env
+ * (VERIFIER_INDEX_SUPABASE_URL + VERIFIER_INDEX_SUPABASE_KEY).
  */
 import "dotenv/config";
 import type { VerifierVerdict } from "@repo/shared";
-import { PostgresVerifierIndex, verifierIndexFromEnv } from "../src/modules/verifier/verifier.index.js";
+import { indexKind, verifierIndexFromEnv } from "../src/modules/verifier/verifier.index.js";
 import { verifierStoreFromEnv } from "../src/modules/verifier/verifier.store.js";
 
 const dryRun = process.argv.includes("--dry-run");
@@ -20,8 +21,8 @@ if (!store) {
   process.exit(1);
 }
 const index = verifierIndexFromEnv();
-if (!dryRun && !(index instanceof PostgresVerifierIndex)) {
-  console.error("DATABASE_URL is not set, so there is no index to fill.");
+if (!dryRun && indexKind(index) === "off") {
+  console.error("Set VERIFIER_INDEX_SUPABASE_URL + VERIFIER_INDEX_SUPABASE_KEY (or VERIFIER_INDEX_DATABASE_URL) first.");
   process.exit(1);
 }
 

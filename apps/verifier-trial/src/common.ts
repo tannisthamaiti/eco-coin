@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { cerebrasConfigured, cerebrasJson } from "../../api/src/modules/verification/providers/cerebras.js";
 import { makeImageLoader } from "../../api/src/modules/verifier/verifier.images.js";
-import { PostgresVerifierIndex, verifierIndexFromEnv } from "../../api/src/modules/verifier/verifier.index.js";
+import { indexKind, verifierIndexFromEnv } from "../../api/src/modules/verifier/verifier.index.js";
 import { createVerifier, type Verifier } from "../../api/src/modules/verifier/verifier.service.js";
 import { verifierPrefix, verifierStoreFromEnv, type VerifierStore } from "../../api/src/modules/verifier/verifier.store.js";
 
@@ -47,7 +47,7 @@ export function config() {
   return {
     storage: Boolean(verifierStoreFromEnv()),
     llm: cerebrasConfigured(),
-    index: verifierIndexFromEnv() instanceof PostgresVerifierIndex ? "postgres" : "off",
+    index: indexKind(verifierIndexFromEnv()),
     prefix: verifierPrefix(),
     publicBase: process.env.R2_PUBLIC_BASE_URL ?? null,
   };

@@ -58,16 +58,59 @@ export class PostgresVerifierIndex implements VerifierIndex {
   }
 }
 
+/**
+ * Supabase over its REST API (PostgREST) with the service-role key: plain
+ * HTTPS, no database password and no connection pool, which suits serverless
+ * hosts. The service role bypasses row-level security; the table has RLS on
+ * with no policies, so no client key can read or write it.
+ */
+export class SupabaseRestVerifierIndex implements VerifierIndex {
+  constructor(private url: string, private key: string, private fetchImpl: typeof fetch = fetch) {}
+
+  async upsert(r: IndexRow) {
+    const res = await this.fetchImpl(`${this.url.replace(/\/+$/, "")}/rest/v1/verifier_index?on_conflict=key`, {
+      method: "POST",
+      headers: {
+        apikey: this.key,
+        Authorization: `Bearer ${this.key}`,
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates,return=minimal",
+      },
+      body: JSON.stringify({
+        key: r.key, template: r.template, version: r.version, user_id: r.userId,
+        participation_id: r.participationId, seq_num: r.seqNum, event_id: r.eventId, option_id: r.optionId,
+        status: r.status, score: r.score ?? null, submitted_at: r.submittedAt,
+        checked_at: r.checkedAt ?? null, verdict_key: r.verdictKey ?? null, updated_at: new Date().toISOString(),
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`Supabase answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  }
+}
+
 let cached: VerifierIndex | undefined;
 
 /**
- * Postgres when DATABASE_URL is set, otherwise a no-op. prepare:false so it
- * also works through Supabase's transaction pooler (port 6543), which serverless
- * hosts such as Vercel need.
+ * Which index to write to:
+ *   VERIFIER_INDEX_SUPABASE_URL + VERIFIER_INDEX_SUPABASE_KEY   Supabase REST (preferred)
+ *   VERIFIER_INDEX_DATABASE_URL                                 direct Postgres (pooler: prepare off)
+ *   neither                                                     off
+ * Dedicated names on purpose: the API's own SUPABASE_URL / DATABASE_URL may
+ * point at a different project, and the index must never land there by accident.
  */
 export function verifierIndexFromEnv(): VerifierIndex {
   if (cached) return cached;
-  const url = process.env.VERIFIER_INDEX_DATABASE_URL || process.env.DATABASE_URL;
-  cached = url ? new PostgresVerifierIndex(postgres(url, { prepare: false, max: 2, idle_timeout: 20 })) : new NoopVerifierIndex();
+  const e = process.env;
+  if (e.VERIFIER_INDEX_SUPABASE_URL && e.VERIFIER_INDEX_SUPABASE_KEY) {
+    cached = new SupabaseRestVerifierIndex(e.VERIFIER_INDEX_SUPABASE_URL, e.VERIFIER_INDEX_SUPABASE_KEY);
+  } else if (e.VERIFIER_INDEX_DATABASE_URL) {
+    cached = new PostgresVerifierIndex(postgres(e.VERIFIER_INDEX_DATABASE_URL, { prepare: false, max: 2, idle_timeout: 20 }));
+  } else {
+    cached = new NoopVerifierIndex();
+  }
   return cached;
+}
+
+export function indexKind(index: VerifierIndex): "supabase" | "postgres" | "off" {
+  return index instanceof SupabaseRestVerifierIndex ? "supabase" : index instanceof PostgresVerifierIndex ? "postgres" : "off";
 }

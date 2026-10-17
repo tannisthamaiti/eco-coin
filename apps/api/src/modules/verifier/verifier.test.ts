@@ -4,7 +4,7 @@ import type { SaveEventDto, SubmissionEnvelope } from "@repo/shared";
 import { buildCatalog } from "./verifier.catalog-build.js";
 import { clearCatalogCache } from "./verifier.catalog.js";
 import { makeImageLoader } from "./verifier.images.js";
-import { MemoryVerifierIndex } from "./verifier.index.js";
+import { MemoryVerifierIndex, SupabaseRestVerifierIndex } from "./verifier.index.js";
 import { createVerifier, type Judge, type JudgePart } from "./verifier.service.js";
 import { MemoryVerifierStore, PrefixedStore } from "./verifier.store.js";
 
@@ -191,6 +191,23 @@ describe("index table", () => {
     expect([...index.rows.values()][0]).toMatchObject({ status: "checking", optionId: "neem-tree-drive" });
     await v.idle();
     expect([...index.rows.values()][0]).toMatchObject({ status: "PASS", score: 0.9, verdictKey: "verdicts/tree_plantation/user1/part1/000001.json" });
+  });
+
+  test("the Supabase index upserts one row by key with the service-role key", async () => {
+    const calls: { url: string; init: any }[] = [];
+    const fakeFetch = (async (url: string, init: any) => {
+      calls.push({ url, init });
+      return new Response(null, { status: 201 });
+    }) as unknown as typeof fetch;
+    const idx = new SupabaseRestVerifierIndex("https://proj.supabase.co/", "service-key", fakeFetch);
+    await idx.upsert({
+      key: "submissions/t/u/p/000001.json", template: "t", version: "v1", userId: "u", participationId: "p",
+      seqNum: 1, eventId: "e", optionId: "o", status: "PASS", score: 0.9, submittedAt: "2026-10-17T00:00:00Z",
+    });
+    expect(calls[0]!.url).toBe("https://proj.supabase.co/rest/v1/verifier_index?on_conflict=key");
+    expect(calls[0]!.init.headers.Prefer).toContain("resolution=merge-duplicates");
+    expect(calls[0]!.init.headers.apikey).toBe("service-key");
+    expect(JSON.parse(calls[0]!.init.body)).toMatchObject({ participation_id: "p", seq_num: 1, status: "PASS", option_id: "o" });
   });
 
   test("a failing index never fails the submission", async () => {
