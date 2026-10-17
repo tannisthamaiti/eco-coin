@@ -54,6 +54,10 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--rule
 th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
 .thumbs img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--rule); }
+[hidden] { display: none !important; }
+.login { max-width: 380px; }
+.userbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 10px 14px; font-size: 14px; }
+.role { font: 600 12px var(--mono); padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-left: 6px; }
 </style>
 </head>
 <body>
@@ -61,11 +65,25 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
   <header>
     <span class="eyebrow">eco-coin · mini-app verifier · trial</span>
     <h1>Verifier Trial</h1>
-    <p class="muted">Set up an event's drive options as the organiser, then submit as a participant and see what the LLM decides. Data goes to the R2 trial folder. <span id="health"></span></p>
+    <p class="muted">Admins set up an event's drive options; participants submit and see what the LLM decides. <span id="health"></span></p>
   </header>
 
+  <section class="panel login" id="login-view" aria-labelledby="login-h" hidden>
+    <h2 id="login-h">Log in</h2>
+    <form id="login-form" style="display:flex;flex-direction:column;gap:10px">
+      <label for="login-user">Username<input id="login-user" autocomplete="username" required></label>
+      <label for="login-pass">Password<input id="login-pass" type="password" autocomplete="current-password" required></label>
+      <div class="actions"><button id="login-btn" type="submit">Log in</button></div>
+    </form>
+    <p class="status" id="login-status" role="status"></p>
+  </section>
+
+  <div id="app" hidden style="display:flex;flex-direction:column;gap:18px">
+  <div class="userbar"><span>Logged in as <b id="who"></b><span class="role" id="who-role"></span></span>
+    <button class="ghost" id="logout" type="button">Log out</button></div>
+
   <div class="grid">
-    <section class="panel" aria-labelledby="org-h">
+    <section class="panel" aria-labelledby="org-h" id="org-panel" hidden>
       <h2 id="org-h">1 · Organiser: event and drive options</h2>
       <div class="row">
         <label for="org-event">Event id<input id="org-event" value="trial-event-1"></label>
@@ -122,6 +140,7 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
       <tbody id="hist"><tr><td colspan="7" class="muted">Nothing submitted yet. Results you submit appear here.</td></tr></tbody>
     </table></div>
   </section>
+  </div>
 </div>
 
 <script>
@@ -136,11 +155,39 @@ const EXAMPLE = [
 ];
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, credentials: "same-origin", ...opts });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !path.startsWith("/api/login")) showLogin("Your session ended. Please log in again.");
   if (!res.ok) throw new Error(data.message || `The server answered ${res.status}.`);
   return data;
 }
+
+// ---------- login
+let me = null;
+function showLogin(msg = "") {
+  me = null;
+  $("app").hidden = true; $("login-view").hidden = false;
+  say($("login-status"), msg, Boolean(msg));
+  $("login-user").focus();
+}
+function showApp(user) {
+  me = user;
+  $("who").textContent = user.username; $("who-role").textContent = user.role;
+  $("org-panel").hidden = user.role !== "admin";
+  $("login-view").hidden = true; $("app").hidden = false;
+  drawHist();
+}
+$("login-form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("login-btn").disabled = true;
+  try {
+    const user = await api("/api/login", { method: "POST", body: JSON.stringify({ username: $("login-user").value.trim(), password: $("login-pass").value }) });
+    $("login-pass").value = "";
+    showApp(user);
+  } catch (err) { say($("login-status"), err.message, true); }
+  finally { $("login-btn").disabled = false; }
+};
+$("logout").onclick = async () => { await api("/api/login?action=logout", { method: "POST" }).catch(() => {}); showLogin(); };
 function say(el, text, err = false) { el.textContent = text; el.classList.toggle("err", err); }
 
 // ---------- organiser
@@ -275,17 +322,17 @@ function show(r, envelope) {
 }
 
 // ---------- results list (this browser only)
-function loadHist() { try { return JSON.parse(localStorage.getItem("verifier-trial-results") || "[]"); } catch { return []; } }
+const histKey = () => `verifier-trial-results:${me ? me.username : "anon"}`;
+function loadHist() { try { return JSON.parse(localStorage.getItem(histKey()) || "[]"); } catch { return []; } }
 function remember(row) {
   const rows = loadHist().filter((x) => !(x.e === row.e && x.p === row.p && x.s === row.s));
   rows.unshift(row);
-  try { localStorage.setItem("verifier-trial-results", JSON.stringify(rows.slice(0, 50))); } catch {}
+  try { localStorage.setItem(histKey(), JSON.stringify(rows.slice(0, 50))); } catch {}
   drawHist();
 }
 function drawHist() {
   const rows = loadHist();
-  if (!rows.length) return;
-  $("hist").innerHTML = "";
+  $("hist").innerHTML = rows.length ? "" : `<tr><td colspan="7" class="muted">Nothing submitted yet. Results you submit appear here.</td></tr>`;
   for (const x of rows) {
     const tr = document.createElement("tr");
     [x.e, x.o, x.p, x.s, x.r, x.sc.toFixed(2), x.why].forEach((v) => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
@@ -295,11 +342,14 @@ function drawHist() {
 
 $("sub-date").value = new Date().toISOString().slice(0, 10);
 setOptions(EXAMPLE);
-drawHist();
 api("/api/health").then((h) => {
-  const missing = [!h.storage && "R2 settings", !h.llm && "CEREBRAS_API_KEY"].filter(Boolean);
-  $("health").textContent = missing.length ? `Not ready: add ${missing.join(" and ")} in Vercel.` : `Ready · index: ${h.index}.`;
+  const missing = [!h.storage && "R2 settings", !h.llm && "CEREBRAS_API_KEY", !h.login && "login accounts"].filter(Boolean);
+  $("health").textContent = missing.length ? `Not ready: add ${missing.join(", ")} in Vercel.` : `Ready · index: ${h.index}.`;
 }).catch(() => {});
+fetch("/api/login", { credentials: "same-origin" })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((user) => (user ? showApp(user) : showLogin()))
+  .catch(() => showLogin());
 </script>
 </body>
 </html>

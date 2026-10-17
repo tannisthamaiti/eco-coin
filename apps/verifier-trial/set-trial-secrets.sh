@@ -17,24 +17,25 @@ DOCS="/c/Users/Lenovo/OneDrive/Documents/earthscan-geomech-extension"
 cd "$(dirname "$0")/dist" || { echo "Cannot find the dist folder next to this script."; exit 1; }
 
 value_from() { grep -E "^$2=" "$1" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"\r'; }
-listed() { vercel env ls preview --scope "$SCOPE" --non-interactive 2>/dev/null | grep -qE "^[[:space:]]+$1[[:space:]]"; }
+listed() { vercel env ls "$2" --scope "$SCOPE" --non-interactive 2>/dev/null | grep -qE "^[[:space:]]+$1[[:space:]]"; }
 
-add() {
-  local name="$1" value="$2"
+add_one() {
+  local name="$1" value="$2"; set -- "$1" "$2" "${3:-preview}"
   if [ -z "$value" ]; then echo "  $name: value not found in its source file, skipped"; return; fi
-  vercel env rm "$name" preview --yes --scope "$SCOPE" --non-interactive >/dev/null 2>&1 || true
-  printf '%s' "$value" | vercel env add "$name" preview --scope "$SCOPE" --non-interactive >/tmp/vercel-env-add.log 2>&1
-  if listed "$name"; then
-    echo "  $name: saved to Preview"
+  vercel env rm "$name" "$3" --yes --scope "$SCOPE" --non-interactive >/dev/null 2>&1 || true
+  printf '%s' "$value" | vercel env add "$name" "$3" --scope "$SCOPE" --non-interactive >/tmp/vercel-env-add.log 2>&1
+  if listed "$name" "$3"; then
+    echo "  $name: saved ($3)"
   else
-    echo "  $name: NOT saved. Vercel said:"
+    echo "  $name: NOT saved ($3). Vercel said:"
     # Show Vercel's own message (it contains no secret values), minus blank lines.
     grep -vE "^\s*$" /tmp/vercel-env-add.log | tail -6 | sed 's/^/      /'
   fi
   rm -f /tmp/vercel-env-add.log
 }
 
-echo "Setting Preview environment variables for eco-coin-verifier-trial ($SCOPE)"
+add() { add_one "$1" "$2" preview; add_one "$1" "$2" production; }
+echo "Setting Preview + Production environment variables for eco-coin-verifier-trial ($SCOPE)"
 add CEREBRAS_API_KEY "$(value_from "$DOCS/geomec-model/.env" CEREBRAS_API_KEY)"
 add VERIFIER_INDEX_SUPABASE_KEY "$(value_from "$DOCS/earthscan-geo/.env.local" SUPABASE_SERVICE_ROLE_KEY)"
 for k in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_PUBLIC_BASE_URL; do

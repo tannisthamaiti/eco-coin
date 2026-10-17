@@ -4,16 +4,16 @@ import { makeImageLoader } from "../../api/src/modules/verifier/verifier.images.
 import { indexKind, verifierIndexFromEnv } from "../../api/src/modules/verifier/verifier.index.js";
 import { createVerifier, type Verifier } from "../../api/src/modules/verifier/verifier.service.js";
 import { verifierPrefix, verifierStoreFromEnv, type VerifierStore } from "../../api/src/modules/verifier/verifier.store.js";
+import { authConfigured, readSession, type Role, type Session } from "./auth.js";
 
 /**
  * The Vercel trial of the mini-app verifier. Same verifier code as the API;
  * this file only wires it to Vercel's Node functions.
  *
- * Access: the deployment sits behind Vercel Authentication, so only the
- * owner's Vercel account can reach it. Inside, everyone acts as one trial
- * user, because the trial has no eco-coin login.
+ * Access is by login (src/auth.ts): admins run the organiser screens, users
+ * the participant screens. Each user's submissions are filed under their
+ * username, so history and duplicates are per person.
  */
-export const TRIAL_USER = "trial-user";
 export const TEMPLATE = "tree_plantation";
 
 export type Req = IncomingMessage & { body?: unknown; query?: Record<string, string | string[]> };
@@ -48,8 +48,8 @@ export function config() {
     storage: Boolean(verifierStoreFromEnv()),
     llm: cerebrasConfigured(),
     index: indexKind(verifierIndexFromEnv()),
+    login: authConfigured(),
     prefix: verifierPrefix(),
-    publicBase: process.env.R2_PUBLIC_BASE_URL ?? null,
   };
 }
 
@@ -74,12 +74,29 @@ export function query(req: Req, name: string): string {
   return new URL(req.url ?? "/", "http://x").searchParams.get(name) ?? "";
 }
 
-/** Wraps a handler: method check, plain-sentence errors (ApiError, zod) with the right status. */
-export function handler(methods: string[], fn: (req: Req, res: Res) => Promise<void>) {
+/** Who may call a route: anyone, any logged-in account, or admins only. */
+export type Access = "public" | "login" | "admin";
+export type Ctx = { session: Session | null };
+
+/**
+ * Wraps a handler: method check, access check, plain-sentence errors (ApiError,
+ * zod) with the right status. `access` may depend on the method, e.g. GET for
+ * any login but PUT for admins.
+ */
+export function handler(
+  methods: string[],
+  access: Access | ((method: string) => Access),
+  fn: (req: Req, res: Res, ctx: Ctx) => Promise<void>,
+) {
   return async (req: Req, res: Res) => {
-    if (!methods.includes(req.method ?? "")) return send(res, 405, { message: `Use ${methods.join(" or ")}.` });
+    const method = req.method ?? "";
+    if (!methods.includes(method)) return send(res, 405, { message: `Use ${methods.join(" or ")}.` });
+    const need = typeof access === "function" ? access(method) : access;
+    const session = readSession(req);
+    if (need !== "public" && !session) return send(res, 401, { message: "Please log in." });
+    if (need === "admin" && session?.role !== "admin") return send(res, 403, { message: "Only an admin can do this." });
     try {
-      await fn(req, res);
+      await fn(req, res, { session });
     } catch (err: any) {
       if (err?.name === "ZodError" && Array.isArray(err.issues)) {
         return send(res, 400, { message: err.issues.map((i: any) => i.message).join("; ") });
@@ -89,4 +106,23 @@ export function handler(methods: string[], fn: (req: Req, res: Res) => Promise<v
       send(res, status, { message: err?.message ?? "Something went wrong." });
     }
   };
+}
+
+/** The verifier's user id for a session: the username, so each person has their own folder. */
+export const userIdOf = (ctx: Ctx) => ctx.session!.u;
+
+/**
+ * At most TRIAL_MAX_CHECKS_PER_HOUR new checks per user per hour (default 20),
+ * so a shared or leaked password cannot run up the LLM bill. Counted in R2;
+ * good enough for a trial (two simultaneous requests may both pass).
+ */
+export async function takeCheckSlot(store: VerifierStore, user: string, role: Role): Promise<void> {
+  if (role === "admin") return;
+  const max = Number(process.env.TRIAL_MAX_CHECKS_PER_HOUR ?? 20);
+  const key = `ratelimit/${user}/${new Date().toISOString().slice(0, 13)}.json`;
+  const used = Number(JSON.parse((await store.getText(key)) ?? '{"n":0}').n) || 0;
+  if (used >= max) {
+    throw Object.assign(new Error(`You have used your ${max} checks for this hour. Please try again later.`), { statusCode: 429 });
+  }
+  await store.put(key, JSON.stringify({ n: used + 1 }));
 }

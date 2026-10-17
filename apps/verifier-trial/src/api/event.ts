@@ -2,12 +2,11 @@ import { SaveEventSchema } from "@repo/shared";
 import { TEMPLATE, body, handler, query, send, setup } from "../common.js";
 
 /**
- * Organiser: an event's drive options.
- *   GET  /api/event?event=evt1&version=v1                     the event (draft or published)
- *   PUT  /api/event?event=evt1&version=v1   { options }       save the draft
- *   POST /api/event?event=evt1&version=v1&action=publish      lock it
+ *   GET  /api/event?event=evt1&version=v1                     any login: the event (draft or published)
+ *   PUT  /api/event?event=evt1&version=v1   { options }       admin: save the draft
+ *   POST /api/event?event=evt1&version=v1&action=publish      admin: lock it
  */
-export default handler(["GET", "PUT", "POST"], async (req, res) => {
+export default handler(["GET", "PUT", "POST"], (m) => (m === "GET" ? "login" : "admin"), async (req, res) => {
   const { verifier } = setup();
   const eventId = query(req, "event");
   const version = query(req, "version") || "v1";
