@@ -69,9 +69,9 @@ router.post("/:template/:version/submissions", requireAuth, async (req: Request,
   res.status(out.created ? 202 : 200).json({ success: true, data: out });
 });
 
-router.get("/:template/:version/submissions/:participationId/:seqNum", requireAuth, async (req: Request, res: Response) => {
+router.get("/:template/:version/events/:eventId/submissions/:participationId/:seqNum", requireAuth, async (req: Request, res: Response) => {
   const data = await getVerifier().status(
-    userIdOf(req), p(req, "template"), p(req, "version"), p(req, "participationId"), Number(p(req, "seqNum")),
+    userIdOf(req), p(req, "template"), p(req, "version"), p(req, "eventId"), p(req, "participationId"), Number(p(req, "seqNum")),
   );
   res.json({ success: true, data });
 });

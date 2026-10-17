@@ -66,7 +66,7 @@ for (const r of runs) {
   };
   await v.submit("demo-user", "tree_plantation", "v1", envelope);
   await v.idle();
-  const s = await v.status("demo-user", "tree_plantation", "v1", envelope.meta.participationId, 1);
+  const s = await v.status("demo-user", "tree_plantation", "v1", "demo-event", envelope.meta.participationId, 1);
   const call = lastCall as unknown as { system: string; user: JudgePart[]; seconds: number };
   results.push({
     optionId: r.optionId,

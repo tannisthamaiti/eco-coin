@@ -15,11 +15,11 @@ export default handler(["POST"], "login", async (req, res, ctx) => {
   const version = envelope.meta.activityVersion;
   const user = userIdOf(ctx);
   const existing = await verifier
-    .status(user, TEMPLATE, version, envelope.meta.participationId, envelope.meta.seqNum)
+    .status(user, TEMPLATE, version, envelope.meta.eventId, envelope.meta.participationId, envelope.meta.seqNum)
     .catch(() => null);
   if (!existing) await takeCheckSlot(store, user, ctx.session!.role);
   const first = await verifier.submit(user, TEMPLATE, version, envelope);
   await verifier.idle();
-  const result = await verifier.status(user, TEMPLATE, version, envelope.meta.participationId, envelope.meta.seqNum);
+  const result = await verifier.status(user, TEMPLATE, version, envelope.meta.eventId, envelope.meta.participationId, envelope.meta.seqNum);
   send(res, first.created ? 201 : 200, { created: first.created, ...result });
 });

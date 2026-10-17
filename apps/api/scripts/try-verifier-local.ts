@@ -42,5 +42,5 @@ await v.submit("local-user", "tree_plantation", "v1", {
           photoUrls, media: `${frames.length} frames from a 32-second video`, notes: "" },
 });
 await v.idle();
-const s = await v.status("local-user", "tree_plantation", "v1", "local-part", 1);
+const s = await v.status("local-user", "tree_plantation", "v1", "local-test", "local-part", 1);
 console.log(JSON.stringify({ result: s.verdict?.result, score: s.verdict?.score, reasons: s.verdict?.reasons, model: s.verdict?.model }, null, 2));

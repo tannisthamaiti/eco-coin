@@ -63,8 +63,9 @@ export function createVerifier(deps: VerifierDeps) {
     if (!ID.test(value)) throw new ApiError(400, `${what} may use letters, digits, - and _ only.`);
   }
 
-  function paths(template: string, userId: string, participationId: string, seqNum: number) {
-    const base = `${template}/${userId}/${participationId}`;
+  // Per event: the same participation id and seqNum may be used again in another event.
+  function paths(template: string, userId: string, eventId: string, participationId: string, seqNum: number) {
+    const base = `${template}/${userId}/${eventId}/${participationId}`;
     return {
       folder: `submissions/${base}/`,
       submission: `submissions/${base}/${pad(seqNum)}.json`,
@@ -192,7 +193,7 @@ export function createVerifier(deps: VerifierDeps) {
       throw new ApiError(400, `Option "${envelope.meta.optionId}" is not offered in event ${envelope.meta.eventId}.`);
     }
 
-    const p = paths(template, userId, envelope.meta.participationId, envelope.meta.seqNum);
+    const p = paths(template, userId, envelope.meta.eventId, envelope.meta.participationId, envelope.meta.seqNum);
     const payloadSha256 = sha256(JSON.stringify({ meta: envelope.meta, data: envelope.data }));
     const record: Stored = { envelope, payloadSha256, submittedAt: now().toISOString(), userId, template, version };
 
@@ -210,34 +211,35 @@ export function createVerifier(deps: VerifierDeps) {
       eventId: envelope.meta.eventId, optionId: envelope.meta.optionId,
       status: "checking", submittedAt: record.submittedAt,
     });
-    enqueue(template, version, userId, envelope.meta.participationId, envelope.meta.seqNum);
+    enqueue(template, version, userId, envelope.meta.eventId, envelope.meta.participationId, envelope.meta.seqNum);
     return { created: true, status: "checking" as const, submittedAt: record.submittedAt };
   }
 
-  async function status(userId: string, template: string, version: string, participationId: string, seqNum: number) {
+  async function status(userId: string, template: string, version: string, eventId: string, participationId: string, seqNum: number) {
     assertId(template, "template");
     assertId(version, "version");
+    assertId(eventId, "eventId");
     assertId(participationId, "participationId");
     if (!Number.isInteger(seqNum) || seqNum < 1) throw new ApiError(400, "seqNum must be a whole number from 1.");
-    const p = paths(template, userId, participationId, seqNum);
+    const p = paths(template, userId, eventId, participationId, seqNum);
     const stored = await readJson<Stored>(p.submission);
     if (!stored) throw new ApiError(404, "No such submission.");
     const result = await statusOf(p, stored);
     // A check lost to a restart, or one that failed and is due a retry, is
     // started again the next time anyone asks.
     if (result.status === "checking" && now().getTime() - Date.parse(stored.submittedAt) > retryAfterMs) {
-      enqueue(template, version, userId, participationId, seqNum);
+      enqueue(template, version, userId, eventId, participationId, seqNum);
     }
     return result;
   }
 
   /** One check at a time: the model call is the slow part and the box is small. */
-  function enqueue(template: string, version: string, userId: string, participationId: string, seqNum: number) {
-    const key = paths(template, userId, participationId, seqNum).submission;
+  function enqueue(template: string, version: string, userId: string, eventId: string, participationId: string, seqNum: number) {
+    const key = paths(template, userId, eventId, participationId, seqNum).submission;
     if (inFlight.has(key)) return queue;
     inFlight.add(key);
     queue = queue
-      .then(() => check(template, version, userId, participationId, seqNum))
+      .then(() => check(template, version, userId, eventId, participationId, seqNum))
       .catch((err) => console.error("[verifier] check failed:", key, (err as Error).message))
       .finally(() => inFlight.delete(key));
     return queue;
@@ -263,8 +265,8 @@ export function createVerifier(deps: VerifierDeps) {
     return out.reverse(); // oldest first
   }
 
-  async function check(template: string, version: string, userId: string, participationId: string, seqNum: number) {
-    const p = paths(template, userId, participationId, seqNum);
+  async function check(template: string, version: string, userId: string, eventId: string, participationId: string, seqNum: number) {
+    const p = paths(template, userId, eventId, participationId, seqNum);
     if (await store.getText(p.verdict)) return; // already decided
     const stored = await readJson<Stored>(p.submission);
     if (!stored) return;

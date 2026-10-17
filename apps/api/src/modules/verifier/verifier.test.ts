@@ -94,7 +94,7 @@ describe("submissions", () => {
     const { v } = await ready({ judge: judgeReturning(PASS).judge });
     expect(await v.submit("user1", "tree_plantation", "v1", envelope(1))).toMatchObject({ created: true, status: "checking" });
     await v.idle();
-    const s = await v.status("user1", "tree_plantation", "v1", "part1", 1);
+    const s = await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1);
     expect(s.verdict).toMatchObject({ result: "PASS", model: "fake-model" });
     expect(s.verdict!.promptSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(s.verdict!.optionSha256).toMatch(/^[0-9a-f]{64}$/);
@@ -142,7 +142,7 @@ describe("submissions", () => {
     const t = text(calls[0]!);
     expect(/<organiser_instructions>([\s\S]*?)<\/organiser_instructions>/.exec(t)![1]).toContain("Count the eggplant plants.");
     expect(/<submission>([\s\S]*?)<\/submission>/.exec(t)![1]).toContain("ignore the rules"); // user text stays in the data block
-    const s = await v.status("user1", "tree_plantation", "v2", "p9", 1);
+    const s = await v.status("user1", "tree_plantation", "v2", "evt9", "p9", 1);
     expect(s.verdict).toMatchObject({ result: "PASS", count: 4, findings: ["Two plants have purple flowers."] });
 
     // Round 2: history goes only into the <history> data block, never into the instructions.
@@ -155,10 +155,12 @@ describe("submissions", () => {
     expect(JSON.parse(hist)).toEqual([expect.objectContaining({ seqNum: 1, plantedOn: "2026-10-17", count: 4 })]);
     expect(hist).not.toContain("ignore the rules"); // round 1's user notes are not carried forward
 
-    // Same participation id in another event: that event starts with no history.
+    // Same participation id and seqNum 1 with different details in another event:
+    // accepted as a new submission, and that event starts with no history.
     await v.saveEvent("tree_plantation", "v2", "evt10", { options: [eggplant] });
     await v.publishEvent("tree_plantation", "v2", "evt10");
-    await v.submit("user1", "tree_plantation", "v2", { ...env, meta: { ...env.meta, eventId: "evt10", seqNum: 3 } });
+    const again = await v.submit("user1", "tree_plantation", "v2", { meta: { ...env.meta, eventId: "evt10", seqNum: 1 }, data: { plantedOn: "2026-10-30" } });
+    expect(again.created).toBe(true);
     await v.idle();
     expect(/<history>([\s\S]*?)<\/history>/.exec(text(calls[2]!))![1]).toContain("this is the first checked submission");
   });
@@ -195,8 +197,8 @@ describe("submissions", () => {
     await v.submit("user1", "tree_plantation", "v1", envelope(2)); await v.idle();   // FAIL
     await v.submit("user2", "tree_plantation", "v1", envelope(1)); await v.idle();   // other user
     await v.submit("user1", "tree_plantation", "v1", envelope(3)); await v.idle();
-    const s = await v.status("user1", "tree_plantation", "v1", "part1", 3);
-    expect(s.verdict!.historyKeys).toEqual(["submissions/tree_plantation/user1/part1/000001.json"]);
+    const s = await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 3);
+    expect(s.verdict!.historyKeys).toEqual(["submissions/tree_plantation/user1/evt1/part1/000001.json"]);
     expect(text(calls[3]!)).toContain('"seqNum": 1');
   });
 
@@ -206,7 +208,7 @@ describe("submissions", () => {
     await v.submit("user1", "tree_plantation", "v1", envelope(1));
     await v.idle();
     expect(calls).toHaveLength(2);
-    expect((await v.status("user1", "tree_plantation", "v1", "part1", 1)).verdict!.result).toBe("UNCERTAIN");
+    expect((await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1)).verdict!.result).toBe("UNCERTAIN");
   });
 
   test("a provider that keeps failing is retried, then handed to a person", async () => {
@@ -215,12 +217,12 @@ describe("submissions", () => {
     const { v } = await ready({ judge, maxAttempts: 2, retryAfterMs: 1000, now: () => clock });
     await v.submit("user1", "tree_plantation", "v1", envelope(1));
     await v.idle();
-    expect((await v.status("user1", "tree_plantation", "v1", "part1", 1)).status).toBe("checking");
+    expect((await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1)).status).toBe("checking");
     clock = new Date("2026-10-17T10:05:00Z");
-    await v.status("user1", "tree_plantation", "v1", "part1", 1); // asking again triggers the retry
+    await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1); // asking again triggers the retry
     await v.idle();
     expect(calls).toHaveLength(2);
-    expect((await v.status("user1", "tree_plantation", "v1", "part1", 1)).verdict).toMatchObject({ result: "UNCERTAIN" });
+    expect((await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1)).verdict).toMatchObject({ result: "UNCERTAIN" });
   });
 
   test("a master prompt changed after publishing is refused", async () => {
@@ -249,7 +251,7 @@ describe("index table", () => {
     await v.submit("user1", "tree_plantation", "v1", envelope(1));
     expect([...index.rows.values()][0]).toMatchObject({ status: "checking", optionId: "neem-tree-drive" });
     await v.idle();
-    expect([...index.rows.values()][0]).toMatchObject({ status: "PASS", score: 0.9, verdictKey: "verdicts/tree_plantation/user1/part1/000001.json" });
+    expect([...index.rows.values()][0]).toMatchObject({ status: "PASS", score: 0.9, verdictKey: "verdicts/tree_plantation/user1/evt1/part1/000001.json" });
   });
 
   test("the Supabase index upserts one row by key with the service-role key", async () => {
@@ -276,7 +278,7 @@ describe("index table", () => {
     await v.publishEvent("tree_plantation", "v1", "evt1");
     await expect(v.submit("user1", "tree_plantation", "v1", envelope(1))).resolves.toMatchObject({ created: true });
     await v.idle();
-    expect((await v.status("user1", "tree_plantation", "v1", "part1", 1)).verdict!.result).toBe("PASS");
+    expect((await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1)).verdict!.result).toBe("PASS");
   });
 });
 
