@@ -29,6 +29,13 @@ for (const f of entries) {
 fs.copyFileSync(path.join(here, "public/index.html"), path.join(dist, "index.html"));
 fs.writeFileSync(
   path.join(dist, "vercel.json"),
-  JSON.stringify({ functions: { "api/*.js": { maxDuration: 60 } } }, null, 2),
+  JSON.stringify({
+    functions: { "api/*.js": { maxDuration: 60 } },
+    // The Hetzner recitation checker calls the API paths it was written for.
+    rewrites: [
+      { source: "/api/v1/recitations/worker/claim", destination: "/api/recitation-worker?action=claim" },
+      { source: "/api/v1/recitations/worker/:id/result", destination: "/api/recitation-worker?action=result&id=:id" },
+    ],
+  }, null, 2),
 );
 console.log(`built ${entries.length} functions into ${dist}`);

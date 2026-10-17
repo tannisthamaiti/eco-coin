@@ -33,3 +33,5 @@ export * from './activity.dto.js';
 export * from './vote.dto.js';
 export * from './india.js';
 export * from './verifier.dto.js';
+export * from './recitation.dto.js';
+export * from './recitation-stanzas.js';

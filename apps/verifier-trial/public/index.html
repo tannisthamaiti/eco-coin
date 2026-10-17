@@ -46,6 +46,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .verdict.FAIL { border-color: var(--fail); background: var(--fail-soft); }
 .verdict.UNCERTAIN { border-color: var(--unc); background: var(--unc-soft); }
 .pill { font: 600 13px var(--mono); }
+.rec-list { display: flex; flex-direction: column; gap: 12px; padding-left: 20px; margin: 0; }
+.rec-list li { border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 10px 12px; }
+.rec-lines { white-space: pre-line; margin: 6px 0; }
+.rec-list video, .recq video { width: 100%; max-width: 360px; border-radius: 8px; }
+.recq { border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 12px; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .verdict ul { margin: 0; padding-left: 18px; font-size: 14px; }
 .meta { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -129,6 +134,24 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
       <p class="status" id="sub-status" role="status"></p>
       <div id="result"></div>
     </section>
+
+    <section class="panel" aria-labelledby="rec-h">
+      <h2 id="rec-h">Paani Baawni recitation</h2>
+      <p class="muted">You get 8 stanzas in a random order. Record yourself reciting each one (up to 25 s each, music is fine), then send them all. The check runs in the background; the result comes within 24 hours.</p>
+      <div class="actions"><button id="rec-start" type="button">Start or continue my recitation</button></div>
+      <p class="status" id="rec-status" role="status"></p>
+      <ol id="rec-stanzas" class="rec-list"></ol>
+      <div class="actions"><button id="rec-send" type="button" hidden>Send all stanzas</button></div>
+      <h3>My recitations</h3>
+      <div id="rec-mine" class="muted">None yet.</div>
+    </section>
+
+    <section class="panel" aria-labelledby="recq-h" id="rec-officer" hidden>
+      <h2 id="recq-h">Officer: recitations to decide</h2>
+      <div class="actions"><button class="ghost" id="recq-load" type="button">Refresh</button></div>
+      <p class="status" id="recq-status" role="status"></p>
+      <div id="recq-list"></div>
+    </section>
   </div>
 
   <section class="panel" aria-labelledby="hist-h">
@@ -172,9 +195,11 @@ function showApp(user) {
   me = user;
   $("who").textContent = user.username; $("who-role").textContent = user.role;
   $("org-panel").hidden = user.role !== "admin";
+  $("rec-officer").hidden = user.role !== "admin";
   $("login-view").hidden = true; $("app").hidden = false;
   drawHist();
   loadEvents();
+  recMine();
 }
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -343,8 +368,8 @@ function shrink(file, max = 1280) {
 }
 
 // Sends the original video straight to R2 in 10 MB parts (it never passes through
-// Vercel), 3 parts at a time, retrying each part up to 3 times. Returns its address.
-async function uploadVideoToR2(file) {
+// Vercel), 3 parts at a time, retrying each part up to 3 times. Returns { url, key }.
+async function uploadVideoToR2(file, statusEl = $("sub-status")) {
   const type = file.type || "video/mp4";
   const start = await api("/api/video-upload?action=start", { method: "POST", body: JSON.stringify({ type, bytes: file.size }) });
   const { key, uploadId, partSize, parts } = start;
@@ -360,7 +385,7 @@ async function uploadVideoToR2(file) {
         if (!etag) throw new Error("the bucket does not share upload receipts (CORS ETag)");
         done.push({ partNumber: p.partNumber, etag });
         sent += blob.size;
-        say($("sub-status"), `Uploading the video... ${Math.round((100 * sent) / file.size)}%`);
+        say(statusEl, `Uploading the video... ${Math.round((100 * sent) / file.size)}%`);
         return;
       } catch (e) {
         if (attempt >= 3) throw e;
@@ -369,15 +394,162 @@ async function uploadVideoToR2(file) {
     }
   };
   try {
-    say($("sub-status"), "Uploading the video... 0%");
+    say(statusEl, "Uploading the video... 0%");
     await Promise.all([0, 1, 2].map(async () => { while (next < parts.length) await sendPart(parts[next++]); }));
     done.sort((a, b) => a.partNumber - b.partNumber);
-    return (await api("/api/video-upload?action=complete", { method: "POST", body: JSON.stringify({ key, uploadId, parts: done }) })).url;
+    const { url } = await api("/api/video-upload?action=complete", { method: "POST", body: JSON.stringify({ key, uploadId, parts: done }) });
+    return { url, key };
   } catch (e) {
     api("/api/video-upload?action=abort", { method: "POST", body: JSON.stringify({ key, uploadId }) }).catch(() => {});
     throw e.message === "Failed to fetch" ? new Error("the bucket blocked the upload (CORS not set)") : e;
   }
 }
+
+
+// ---------- Paani Baawni recitation (checked on Hetzner, in the background)
+const REC_SECONDS = 25;
+let rec = null;            // the open attempt
+const recClips = {};       // stanza id -> { key } once uploaded
+const STATUS_WORDS = {
+  recording: "Recording", queued: "Waiting for the check", processing: "Being checked", passed: "Passed, waiting for an officer",
+  review: "An officer will listen", failed: "Did not match, you may try again", approved: "Approved", rejected: "Rejected",
+};
+
+function recDraw() {
+  const ol = $("rec-stanzas"); ol.innerHTML = "";
+  if (!rec) { $("rec-send").hidden = true; return; }
+  const editable = rec.status === "recording";
+  rec.stanzas.forEach((st, i) => {
+    const li = document.createElement("li");
+    const done = recClips[st.id];
+    li.innerHTML = `<strong>Stanza ${i + 1}</strong><p class="rec-lines"></p><div class="actions"></div><p class="status" role="status"></p>`;
+    li.querySelector(".rec-lines").textContent = st.lines.join("\n");
+    const acts = li.querySelector(".actions"), stEl = li.querySelector(".status");
+    if (done) say(stEl, "Recorded and uploaded.");
+    if (editable) {
+      const recBtn = document.createElement("button"); recBtn.type = "button"; recBtn.className = "ghost";
+      recBtn.textContent = done ? "Record again" : "Record";
+      recBtn.onclick = () => recRecord(st.id, li, stEl);
+      const pick = document.createElement("label"); pick.className = "muted";
+      pick.innerHTML = `or choose a video <input type="file" accept="video/*">`;
+      pick.querySelector("input").onchange = (e) => e.target.files[0] && recUpload(st.id, e.target.files[0], stEl);
+      acts.append(recBtn, pick);
+    }
+    ol.appendChild(li);
+  });
+  const all = rec.stanzas.every((st) => recClips[st.id]);
+  $("rec-send").hidden = !editable;
+  $("rec-send").disabled = !all;
+  say($("rec-status"), editable
+    ? (all ? "All stanzas are recorded. Send them when you are ready." : `${rec.stanzas.filter((st) => recClips[st.id]).length} of ${rec.stanzas.length} stanzas recorded.`)
+    : `Status: ${STATUS_WORDS[rec.status] || rec.status}.`);
+}
+
+async function recUpload(stanzaId, file, statusEl) {
+  try {
+    recClips[stanzaId] = await uploadVideoToR2(file, statusEl);
+    recDraw();
+  } catch (e) { say(statusEl, `Upload failed: ${e.message}`, true); }
+}
+
+async function recRecord(stanzaId, li, statusEl) {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: true }); }
+  catch { return say(statusEl, "The camera or microphone could not be opened. You can choose a video file instead.", true); }
+  const preview = document.createElement("video"); preview.muted = true; preview.playsInline = true; preview.srcObject = stream;
+  li.appendChild(preview); preview.play().catch(() => {});
+  const type = ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
+  const mr = new MediaRecorder(stream, type ? { mimeType: type, videoBitsPerSecond: 800000 } : {});
+  const chunks = [];
+  mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const stop = document.createElement("button"); stop.type = "button"; stop.textContent = "Stop";
+  li.querySelector(".actions").appendChild(stop);
+  let left = REC_SECONDS;
+  const tick = setInterval(() => {
+    left--; say(statusEl, `Recording... ${left} s left`);
+    if (left <= 0 && mr.state === "recording") mr.stop();
+  }, 1000);
+  mr.onstop = async () => {
+    clearInterval(tick); stream.getTracks().forEach((t) => t.stop()); preview.remove(); stop.remove();
+    const blobType = (mr.mimeType || "video/webm").split(";")[0];
+    const file = new File(chunks, `${stanzaId}.${blobType.includes("mp4") ? "mp4" : "webm"}`, { type: blobType });
+    await recUpload(stanzaId, file, statusEl);
+  };
+  stop.onclick = () => { if (mr.state === "recording") mr.stop(); };
+  say(statusEl, `Recording... ${left} s left`);
+  mr.start(1000);
+}
+
+$("rec-start").onclick = async () => {
+  try {
+    rec = await api("/api/recitation?action=start", { method: "POST" });
+    for (const k of Object.keys(recClips)) delete recClips[k];
+    rec.clips.forEach((c) => { recClips[c.stanza] = { key: c.key }; });
+    recDraw();
+  } catch (e) { say($("rec-status"), e.message, true); }
+};
+
+$("rec-send").onclick = async () => {
+  try {
+    const clips = rec.stanzas.map((st) => ({ stanza: st.id, key: recClips[st.id].key }));
+    rec = await api(`/api/recitation?action=submit&id=${encodeURIComponent(rec.id)}`, { method: "POST", body: JSON.stringify({ clips }) });
+    recDraw(); recMine();
+  } catch (e) { say($("rec-status"), e.message, true); }
+};
+
+async function recMine() {
+  try {
+    const list = await api("/api/recitation?action=mine");
+    $("rec-mine").innerHTML = list.length ? "" : "None yet.";
+    for (const a of list) {
+      const p = document.createElement("p");
+      const passed = a.results.filter((x) => x.outcome === "pass").length;
+      p.textContent = `${new Date(a.createdAt).toLocaleString()} · ${STATUS_WORDS[a.status] || a.status}` +
+        (a.results.length ? ` · ${passed} of ${a.results.length} stanzas matched` : "") + (a.reason ? ` · ${a.reason}` : "");
+      $("rec-mine").appendChild(p);
+    }
+  } catch { /* shown on the next action */ }
+}
+
+async function recQueue() {
+  try {
+    const items = await api("/api/recitation?action=queue&status=passed,review,failed");
+    $("recq-list").innerHTML = "";
+    say($("recq-status"), items.length ? `${items.length} waiting.` : "Nothing waiting.");
+    for (const a of items) {
+      const div = document.createElement("div"); div.className = "recq";
+      div.innerHTML = `<strong></strong><span class="muted"></span><div class="clips"></div>
+        <label>Reason (optional)<input maxlength="500"></label>
+        <div class="actions"><button type="button">Approve</button><button type="button" class="ghost">Reject</button></div><p class="status" role="status"></p>`;
+      div.querySelector("strong").textContent = `${a.userId} · ${STATUS_WORDS[a.status] || a.status}`;
+      div.querySelector(".muted").textContent = `Sent ${new Date(a.submittedAt).toLocaleString()} · reward ${a.reward}`;
+      a.stanzas.forEach((st, i) => {
+        const res = a.results.find((x) => x.stanza === st.id);
+        const box = document.createElement("div");
+        box.innerHTML = `<span class="pill"></span>`;
+        const score = res && typeof res.score === "number" ? ` (score ${res.score.toFixed(2)}, best decoy ${typeof res.decoyMax === "number" ? res.decoyMax.toFixed(2) : "?"})` : "";
+        box.querySelector(".pill").textContent = `Stanza ${i + 1}: ${res ? res.outcome : "no result"}${score}`;
+        if (a.clipUrls[st.id]) {
+          const v = document.createElement("video"); v.controls = true; v.preload = "none"; v.src = a.clipUrls[st.id];
+          box.appendChild(v);
+        }
+        div.querySelector(".clips").appendChild(box);
+      });
+      const [ok, no] = div.querySelectorAll(".actions button");
+      const decide = async (decision) => {
+        try {
+          await api(`/api/recitation?action=review&id=${encodeURIComponent(a.id)}`, {
+            method: "POST", body: JSON.stringify({ decision, reason: div.querySelector("input").value.trim() || undefined }),
+          });
+          div.remove();
+        } catch (e) { say(div.querySelector(".status"), e.message, true); }
+      };
+      ok.onclick = () => decide("APPROVED"); no.onclick = () => decide("REJECTED");
+      $("recq-list").appendChild(div);
+    }
+  } catch (e) { say($("recq-status"), e.message, true); }
+}
+$("recq-load").onclick = recQueue;
 
 $("submit").onclick = async () => {
   const btn = $("submit");
@@ -390,7 +562,7 @@ $("submit").onclick = async () => {
     for (const p of photos) photoUrls.push((await api("/api/upload", { method: "POST", body: JSON.stringify({ dataUrl: p }) })).url);
     let videoUrl = "";
     if (video) {
-      try { videoUrl = await uploadVideoToR2(video.file); }
+      try { videoUrl = (await uploadVideoToR2(video.file)).url; }
       catch (e) { say($("sub-status"), `The video was not kept (${e.message}); its frames are still checked.`); }
     }
     say($("sub-status"), "Checking with the LLM. This takes a few seconds...");
