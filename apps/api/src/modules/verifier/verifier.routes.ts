@@ -1,61 +1,43 @@
 import { Router, Request, Response } from "express";
-import { SubmissionEnvelopeSchema } from "@repo/shared";
-import { requireAuth } from "../auth/auth.middleware.js";
+import { SaveEventSchema, SubmissionEnvelopeSchema } from "@repo/shared";
+import { requireAdmin, requireAuth } from "../auth/auth.middleware.js";
 import { ApiError } from "../../utils/api-response.js";
 import { cerebrasConfigured, cerebrasJson } from "../verification/providers/cerebras.js";
-import { createVerifier, type ImageFetcher, type Verifier } from "./verifier.service.js";
-import { verifierStoreFromEnv } from "./verifier.store.js";
+import { makeImageLoader } from "./verifier.images.js";
+import { verifierIndexFromEnv } from "./verifier.index.js";
+import { createVerifier, type Verifier } from "./verifier.service.js";
+import { verifierPrefix, verifierStoreFromEnv } from "./verifier.store.js";
 
 /**
  * Mini-app verifier routes, mounted at /api/v1/verifier.
  *
- *   GET  /:template/:version/options                                  drives the app can offer
- *   POST /:template/:version/submissions                               { meta, data }
- *   GET  /:template/:version/submissions/:participationId/:seqNum      checking | checked + verdict
+ * Organisers (admin):
+ *   PUT  /:template/:version/events/:eventId            { options: [{ id, label: { en, hi }, description }] }
+ *   POST /:template/:version/events/:eventId/publish    locks the options
+ * Participants:
+ *   GET  /:template/:version/events/:eventId/options    the published options
+ *   POST /:template/:version/submissions                { meta, data }
+ *   GET  /:template/:version/submissions/:participationId/:seqNum
  */
-
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-
-/**
- * Photo URLs come from the user, so only hosts we serve are fetched (the R2
- * public base, plus VERIFIER_IMAGE_HOSTS). Anything else is skipped rather
- * than letting the server fetch arbitrary addresses.
- */
-const fetchImage: ImageFetcher = async (url) => {
-  let u: URL;
-  try {
-    u = new URL(url);
-  } catch {
-    return null;
-  }
-  const allowed = new Set(
-    [process.env.R2_PUBLIC_BASE_URL, ...(process.env.VERIFIER_IMAGE_HOSTS ?? "").split(",")]
-      .map((h) => (h ?? "").trim())
-      .filter(Boolean)
-      .map((h) => {
-        try { return new URL(h.includes("://") ? h : `https://${h}`).host; } catch { return ""; }
-      })
-      .filter(Boolean),
-  );
-  if (u.protocol !== "https:" || !allowed.has(u.host)) return null;
-  const res = await fetch(u, { signal: AbortSignal.timeout(20_000) });
-  if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/jpeg")) return null;
-  const buf = Buffer.from(await res.arrayBuffer());
-  return buf.length <= MAX_IMAGE_BYTES ? buf : null;
-};
 
 let verifier: Verifier | null | undefined;
-function getVerifier(): Verifier {
+export function getVerifier(): Verifier {
   if (verifier === undefined) {
     const store = verifierStoreFromEnv();
     verifier = store && cerebrasConfigured()
       ? createVerifier({
           store,
+          index: verifierIndexFromEnv(),
           judge: async ({ system, user }) => {
             const out = await cerebrasJson<unknown>({ system, user, maxTokens: 3000 });
             return { value: out.value, model: out.model };
           },
-          fetchImage,
+          loadImage: makeImageLoader({
+            store,
+            publicBase: process.env.R2_PUBLIC_BASE_URL,
+            prefix: verifierPrefix(),
+            extraHosts: process.env.VERIFIER_IMAGE_HOSTS,
+          }),
         })
       : null;
   }
@@ -68,8 +50,17 @@ const p = (req: Request, name: string) => String(req.params[name]);
 
 const router: Router = Router();
 
-router.get("/:template/:version/options", requireAuth, async (req: Request, res: Response) => {
-  res.json({ success: true, data: await getVerifier().options(p(req, "template"), p(req, "version")) });
+router.put("/:template/:version/events/:eventId", requireAdmin, async (req: Request, res: Response) => {
+  const dto = SaveEventSchema.parse(req.body);
+  res.json({ success: true, data: await getVerifier().saveEvent(p(req, "template"), p(req, "version"), p(req, "eventId"), dto) });
+});
+
+router.post("/:template/:version/events/:eventId/publish", requireAdmin, async (req: Request, res: Response) => {
+  res.json({ success: true, data: await getVerifier().publishEvent(p(req, "template"), p(req, "version"), p(req, "eventId")) });
+});
+
+router.get("/:template/:version/events/:eventId/options", requireAuth, async (req: Request, res: Response) => {
+  res.json({ success: true, data: await getVerifier().options(p(req, "template"), p(req, "version"), p(req, "eventId")) });
 });
 
 router.post("/:template/:version/submissions", requireAuth, async (req: Request, res: Response) => {

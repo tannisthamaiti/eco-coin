@@ -1,35 +1,42 @@
 import {
   LlmVerdictSchema,
+  type EventOption,
   type LlmVerdict,
+  type SaveEventDto,
   type SubmissionEnvelope,
-  type VerifierDriveOption,
+  type VerifierEvent,
   type VerifierSubmissionStatus,
   type VerifierVerdict,
 } from "@repo/shared";
 import { ApiError } from "../../utils/api-response.js";
 import { CatalogError, loadCatalog, sha256 } from "./verifier.catalog.js";
+import { NoopVerifierIndex, type IndexRow, type VerifierIndex } from "./verifier.index.js";
 import { fillTemplate, inputBuilderFor, summarise, type PastRecord } from "./verifier.inputs.js";
 import type { VerifierStore } from "./verifier.store.js";
 
 /**
- * The mini-app verifier.
+ * The mini-app verifier. Keys are relative to the verifier's R2 folder:
  *
- *   submissions/<template>/<userId>/<participationId>/<seq>.json   what was sent
- *   verdicts/<template>/<userId>/<participationId>/<seq>.json      what the LLM decided
- *   errors/<template>/<userId>/<participationId>/<seq>.json        failed attempts, for retries
+ *   prompts/<template>/<version>/...                                one master prompt per version
+ *   events/<template>/<version>/<eventId>/draft.json                organiser's options, editable
+ *   events/<template>/<version>/<eventId>/published.json            locked copy submissions use
+ *   submissions/<template>/<userId>/<participationId>/<seq>.json    what was sent
+ *   verdicts/<template>/<userId>/<participationId>/<seq>.json       what the LLM decided
+ *   errors/<template>/<userId>/<participationId>/<seq>.json         failed attempts, for retries
  *
- * The user id comes from the login token, never from the request, so a user
- * can only write and read under their own folder.
+ * The user id comes from the login, never from the request body, so a user can
+ * only write and read under their own folder.
  */
 
 export type JudgePart = { type: "text"; text: string } | { type: "image"; jpeg: Buffer };
 export type Judge = (args: { system: string; user: JudgePart[] }) => Promise<{ value: unknown; model: string }>;
-export type ImageFetcher = (url: string) => Promise<Buffer | null>;
+export type ImageLoader = (url: string) => Promise<Buffer | null>;
 
 export interface VerifierDeps {
   store: VerifierStore;
   judge: Judge;
-  fetchImage?: ImageFetcher;
+  index?: VerifierIndex;
+  loadImage?: ImageLoader;
   now?: () => Date;
   /** Give up and record UNCERTAIN after this many failed attempts. */
   maxAttempts?: number;
@@ -40,10 +47,11 @@ export interface VerifierDeps {
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const pad = (n: number) => String(n).padStart(6, "0");
 
-type Stored = { envelope: SubmissionEnvelope; payloadSha256: string; submittedAt: string; userId: string };
+type Stored = { envelope: SubmissionEnvelope; payloadSha256: string; submittedAt: string; userId: string; template: string; version: string };
 
 export function createVerifier(deps: VerifierDeps) {
   const { store, judge } = deps;
+  const index = deps.index ?? new NoopVerifierIndex();
   const now = deps.now ?? (() => new Date());
   const maxAttempts = deps.maxAttempts ?? 3;
   const retryAfterMs = deps.retryAfterMs ?? 2 * 60 * 1000;
@@ -65,6 +73,11 @@ export function createVerifier(deps: VerifierDeps) {
     };
   }
 
+  const eventKeys = (template: string, version: string, eventId: string) => ({
+    draft: `events/${template}/${version}/${eventId}/draft.json`,
+    published: `events/${template}/${version}/${eventId}/published.json`,
+  });
+
   async function catalogOrThrow(template: string, version: string) {
     try {
       return await loadCatalog(store, template, version);
@@ -79,12 +92,63 @@ export function createVerifier(deps: VerifierDeps) {
     return text === null ? null : (JSON.parse(text) as T);
   }
 
-  async function options(template: string, version: string): Promise<VerifierDriveOption[]> {
-    assertId(template, "template");
-    assertId(version, "version");
-    const catalog = await catalogOrThrow(template, version);
-    return [...catalog.drives.values()].map((d) => d.option);
+  /** Index writes never fail a submission: R2 is the record, the index can be rebuilt. */
+  async function indexBestEffort(row: IndexRow) {
+    try {
+      await index.upsert(row);
+    } catch (err) {
+      console.warn("[verifier] index write failed (R2 is unaffected):", (err as Error).message);
+    }
   }
+
+  // ---------------------------------------------------------------- events (organiser)
+
+  /** Saves or replaces an event's draft options. Refused once the event is published. */
+  async function saveEvent(template: string, version: string, eventId: string, dto: SaveEventDto): Promise<VerifierEvent> {
+    [template, version, eventId].forEach((v, i) => assertId(v, ["template", "version", "eventId"][i]!));
+    await catalogOrThrow(template, version); // only versions with a published prompt
+    const ids = dto.options.map((o) => o.id);
+    if (new Set(ids).size !== ids.length) throw new ApiError(400, "Each option needs its own id.");
+    const k = eventKeys(template, version, eventId);
+    if (await store.getText(k.published)) throw new ApiError(409, "This event is published; its options can no longer change.");
+    const event: VerifierEvent = { eventId, template, version, options: dto.options, savedAt: now().toISOString() };
+    await store.put(k.draft, JSON.stringify(event));
+    return event;
+  }
+
+  /** Locks the draft. From now on every submission in the event is judged against these exact options. */
+  async function publishEvent(template: string, version: string, eventId: string): Promise<VerifierEvent> {
+    [template, version, eventId].forEach((v, i) => assertId(v, ["template", "version", "eventId"][i]!));
+    const k = eventKeys(template, version, eventId);
+    const draft = await readJson<VerifierEvent>(k.draft);
+    if (!draft) throw new ApiError(404, "Save the event's options before publishing it.");
+    const published: VerifierEvent = {
+      ...draft,
+      publishedAt: now().toISOString(),
+      optionsSha256: sha256(JSON.stringify(draft.options)),
+    };
+    if (!(await store.putIfAbsent(k.published, JSON.stringify(published)))) {
+      throw new ApiError(409, "This event is already published.");
+    }
+    return published;
+  }
+
+  async function getEvent(template: string, version: string, eventId: string): Promise<VerifierEvent> {
+    [template, version, eventId].forEach((v, i) => assertId(v, ["template", "version", "eventId"][i]!));
+    const k = eventKeys(template, version, eventId);
+    const ev = (await readJson<VerifierEvent>(k.published)) ?? (await readJson<VerifierEvent>(k.draft));
+    if (!ev) throw new ApiError(404, "No such event.");
+    return ev;
+  }
+
+  /** The options a participant may choose: only from a published event. */
+  async function options(template: string, version: string, eventId: string): Promise<EventOption[]> {
+    const ev = await getEvent(template, version, eventId);
+    if (!ev.publishedAt) throw new ApiError(409, "This event is not published yet.");
+    return ev.options;
+  }
+
+  // ---------------------------------------------------------------- submissions
 
   async function statusOf(p: ReturnType<typeof paths>, stored: Stored): Promise<VerifierSubmissionStatus> {
     const verdict = await readJson<VerifierVerdict>(p.verdict);
@@ -105,14 +169,15 @@ export function createVerifier(deps: VerifierDeps) {
     if (envelope.meta.activityVersion !== version) {
       throw new ApiError(400, `This submission is for version ${envelope.meta.activityVersion}, not ${version}.`);
     }
-    const catalog = await catalogOrThrow(template, version);
-    if (!catalog.drives.has(envelope.meta.drive)) {
-      throw new ApiError(400, `Unknown drive "${envelope.meta.drive}" for ${template} ${version}.`);
+    await catalogOrThrow(template, version);
+    const opts = await options(template, version, envelope.meta.eventId);
+    if (!opts.some((o) => o.id === envelope.meta.optionId)) {
+      throw new ApiError(400, `Option "${envelope.meta.optionId}" is not offered in event ${envelope.meta.eventId}.`);
     }
 
     const p = paths(template, userId, envelope.meta.participationId, envelope.meta.seqNum);
     const payloadSha256 = sha256(JSON.stringify({ meta: envelope.meta, data: envelope.data }));
-    const record: Stored = { envelope, payloadSha256, submittedAt: now().toISOString(), userId };
+    const record: Stored = { envelope, payloadSha256, submittedAt: now().toISOString(), userId, template, version };
 
     const created = await store.putIfAbsent(p.submission, JSON.stringify(record));
     if (!created) {
@@ -122,6 +187,12 @@ export function createVerifier(deps: VerifierDeps) {
       }
       return { created: false, ...(await statusOf(p, existing)) };
     }
+    await indexBestEffort({
+      key: p.submission, template, version, userId,
+      participationId: envelope.meta.participationId, seqNum: envelope.meta.seqNum,
+      eventId: envelope.meta.eventId, optionId: envelope.meta.optionId,
+      status: "checking", submittedAt: record.submittedAt,
+    });
     enqueue(template, version, userId, envelope.meta.participationId, envelope.meta.seqNum);
     return { created: true, status: "checking" as const, submittedAt: record.submittedAt };
   }
@@ -167,14 +238,7 @@ export function createVerifier(deps: VerifierDeps) {
       if (verdict?.result !== "PASS") continue;
       const stored = await readJson<Stored>(k);
       if (!stored) continue;
-      out.push({
-        key: k,
-        seqNum: seq,
-        submittedAt: stored.submittedAt,
-        drive: stored.envelope.meta.drive,
-        summary: summarise(stored.envelope),
-        reasons: verdict.reasons,
-      });
+      out.push({ key: k, seqNum: seq, submittedAt: stored.submittedAt, summary: summarise(stored.envelope), reasons: verdict.reasons });
     }
     return out.reverse(); // oldest first
   }
@@ -184,24 +248,25 @@ export function createVerifier(deps: VerifierDeps) {
     if (await store.getText(p.verdict)) return; // already decided
     const stored = await readJson<Stored>(p.submission);
     if (!stored) return;
+    const { meta } = stored.envelope;
 
     const catalog = await loadCatalog(store, template, version);
-    const drive = catalog.drives.get(stored.envelope.meta.drive);
+    const ev = await readJson<VerifierEvent>(eventKeys(template, version, meta.eventId).published);
+    const option = ev?.options.find((o) => o.id === meta.optionId);
     const build = inputBuilderFor(template, version);
-    if (!drive || !build) {
-      await decide(p, uncertain(`No prompt or input builder for ${template} ${version} ${stored.envelope.meta.drive}.`), "none", "", []);
+    const optionSha256 = option ? sha256(JSON.stringify(option)) : "";
+    if (!option || !build) {
+      await decide(p, stored, uncertain(`No published option or input builder for ${template} ${version} ${meta.optionId}.`),
+        "none", "", [], catalog.promptSha256, optionSha256);
       return;
     }
 
     const past = await history(p, seqNum, catalog.index.historyRounds ?? 3);
-    const inputs = build({ envelope: stored.envelope, driveLabel: drive.option.label.en, history: past });
-    const userText = fillTemplate(drive.text, inputs.vars);
-    const promptSha256 = sha256(`${catalog.system}\n---\n${drive.text}`);
-
-    const parts: JudgePart[] = [{ type: "text", text: userText }];
-    if (deps.fetchImage) {
+    const inputs = build({ envelope: stored.envelope, option, history: past });
+    const parts: JudgePart[] = [{ type: "text", text: fillTemplate(catalog.master, inputs.vars) }];
+    if (deps.loadImage) {
       for (const url of inputs.imageUrls) {
-        const jpeg = await deps.fetchImage(url).catch(() => null);
+        const jpeg = await deps.loadImage(url).catch(() => null);
         if (jpeg) parts.push({ type: "image", jpeg });
       }
     }
@@ -218,8 +283,8 @@ export function createVerifier(deps: VerifierDeps) {
         const parsed = LlmVerdictSchema.safeParse(out.value);
         if (parsed.success) answer = parsed.data;
       }
-      await decide(p, answer ?? uncertain("The model's answer could not be read, so a person should look at this."),
-        model, raw, past.map((h) => h.key), promptSha256);
+      await decide(p, stored, answer ?? uncertain("The model's answer could not be read, so a person should look at this."),
+        model, raw, past.map((h) => h.key), catalog.promptSha256, optionSha256);
     } catch (err) {
       // Provider down or timing out: count it and leave the submission for a
       // retry, then give up and hand it to a person.
@@ -227,7 +292,8 @@ export function createVerifier(deps: VerifierDeps) {
       const attempts = prev + 1;
       await store.put(p.error, JSON.stringify({ attempts, lastError: (err as Error).message.slice(0, 300), at: now().toISOString() }));
       if (attempts >= maxAttempts) {
-        await decide(p, uncertain(`The checker could not reach the model after ${attempts} tries.`), "none", "", [], promptSha256);
+        await decide(p, stored, uncertain(`The checker could not reach the model after ${attempts} tries.`),
+          "none", "", [], catalog.promptSha256, optionSha256);
       }
     }
   }
@@ -236,20 +302,28 @@ export function createVerifier(deps: VerifierDeps) {
     return { result: "UNCERTAIN", score: 0, reasons: [reason] };
   }
 
-  async function decide(p: ReturnType<typeof paths>, v: LlmVerdict, model: string, raw: string, historyKeys: string[], promptSha256 = "") {
+  async function decide(p: ReturnType<typeof paths>, stored: Stored, v: LlmVerdict, model: string, raw: string,
+    historyKeys: string[], promptSha256: string, optionSha256: string) {
     const verdict: VerifierVerdict = {
-      ...v,
-      model,
-      promptSha256,
-      historyKeys,
+      ...v, model, promptSha256, optionSha256, historyKeys,
       rawOutputSha256: raw ? sha256(raw) : "",
       checkedAt: now().toISOString(),
     };
     // putIfAbsent: a verdict, once written, is final.
-    await store.putIfAbsent(p.verdict, JSON.stringify(verdict));
+    if (!(await store.putIfAbsent(p.verdict, JSON.stringify(verdict)))) return;
+    const { meta } = stored.envelope;
+    await indexBestEffort({
+      key: p.submission, template: stored.template, version: stored.version, userId: stored.userId,
+      participationId: meta.participationId, seqNum: meta.seqNum, eventId: meta.eventId, optionId: meta.optionId,
+      status: v.result, score: v.score, submittedAt: stored.submittedAt, checkedAt: verdict.checkedAt, verdictKey: p.verdict,
+    });
   }
 
-  return { options, submit, status, /** for tests: wait until queued checks finish */ idle: () => queue };
+  return {
+    saveEvent, publishEvent, getEvent, options, submit, status,
+    /** Waits until queued checks finish (tests, and serverless hosts that must not return early). */
+    idle: () => queue,
+  };
 }
 
 export type Verifier = ReturnType<typeof createVerifier>;

@@ -1,18 +1,17 @@
 import crypto from "crypto";
-import type { VerifierDriveOption } from "@repo/shared";
 import type { VerifierStore } from "./verifier.store.js";
 
 /**
- * The prompt catalog, kept in R2 next to the data:
+ * The prompt catalog, one master prompt per activity version, kept in R2:
  *
  *   prompts/<template>/<version>/index.json
- *   prompts/<template>/<version>/system.md               shared by every drive
- *   prompts/<template>/<version>/drives/<drive>.md       one user prompt per drive
+ *   prompts/<template>/<version>/system.md    rules and the answer format
+ *   prompts/<template>/<version>/master.md    the user prompt, with {{option}},
+ *                                             {{submission}} and {{history}}
  *
- * index.json pins every file by sha256. A prompt whose file does not match its
- * hash is refused, so a published version cannot change underneath its
- * verdicts. apps/api/scripts/push-verifier-catalog.ts writes the index and
- * uploads the files.
+ * index.json pins both files by sha256. A file that does not match its hash is
+ * refused, so a published version cannot change underneath its verdicts. To
+ * change the prompt, publish a new version (scripts/push-verifier-catalog.ts).
  */
 export interface CatalogIndex {
   template: string;
@@ -20,13 +19,15 @@ export interface CatalogIndex {
   /** How many earlier PASSED submissions of the same participation the LLM sees. */
   historyRounds: number;
   system: { file: string; sha256: string };
-  drives: { id: string; label: { en: string; hi: string }; file: string; sha256: string }[];
+  master: { file: string; sha256: string };
 }
 
 export interface Catalog {
   index: CatalogIndex;
   system: string;
-  drives: Map<string, { option: VerifierDriveOption; text: string; sha256: string }>;
+  master: string;
+  /** sha256 of system + master, stored with every verdict. */
+  promptSha256: string;
 }
 
 export class CatalogError extends Error {
@@ -50,7 +51,7 @@ export async function loadCatalog(store: VerifierStore, template: string, versio
   if (hit && Date.now() - hit.at < TTL_MS) return hit.catalog;
 
   const raw = await store.getText(`${base}index.json`);
-  if (raw === null) throw new CatalogError(`No prompts are published for ${template} ${version}.`, 404);
+  if (raw === null) throw new CatalogError(`No prompt is published for ${template} ${version}.`, 404);
   let index: CatalogIndex;
   try {
     index = JSON.parse(raw);
@@ -68,11 +69,8 @@ export async function loadCatalog(store: VerifierStore, template: string, versio
   };
 
   const system = await read(index.system.file, index.system.sha256);
-  const drives = new Map<string, { option: VerifierDriveOption; text: string; sha256: string }>();
-  for (const d of index.drives) {
-    drives.set(d.id, { option: { id: d.id, label: d.label }, text: await read(d.file, d.sha256), sha256: d.sha256 });
-  }
-  const catalog = { index, system, drives };
+  const master = await read(index.master.file, index.master.sha256);
+  const catalog = { index, system, master, promptSha256: sha256(`${system}\n---\n${master}`) };
   cache.set(base, { at: Date.now(), catalog });
   return catalog;
 }

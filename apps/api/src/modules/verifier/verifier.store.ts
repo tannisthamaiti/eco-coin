@@ -1,10 +1,10 @@
 import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 /**
- * Where the verifier keeps prompts, submissions and verdicts.
+ * Where the verifier keeps prompts, event options, submissions and verdicts.
  *
- * Only four operations are needed, so the verifier can run on Cloudflare R2
- * without a database:
+ * Only a handful of operations are needed, so the verifier runs on Cloudflare
+ * R2 without a database:
  *   - read a file by its exact name
  *   - create a file only if that name is not taken yet (the duplicate guard)
  *   - write or replace a file
@@ -12,31 +12,40 @@ import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } fr
  */
 export interface VerifierStore {
   getText(key: string): Promise<string | null>;
+  getBytes(key: string): Promise<Buffer | null>;
   /** True when the file was created, false when the name was already taken. */
   putIfAbsent(key: string, body: string, contentType?: string): Promise<boolean>;
-  put(key: string, body: string, contentType?: string): Promise<void>;
+  put(key: string, body: string | Buffer, contentType?: string): Promise<void>;
   list(prefix: string): Promise<string[]>;
 }
 
 /**
- * Cloudflare R2. The bucket must be PRIVATE: it holds people's submissions.
- * Do not point VERIFIER_R2_BUCKET at the public videos bucket.
- *
- * Credentials default to the R2_* ones the video upload already uses; set
- * VERIFIER_R2_ACCESS_KEY_ID / VERIFIER_R2_SECRET_ACCESS_KEY when that token is
- * scoped to the videos bucket only.
+ * Cloudflare R2. The verifier's files sit under a folder (VERIFIER_PREFIX) of a
+ * bucket. barterwater-videos is public at videos.escache.org, so that folder
+ * must be blocked on the public domain with a Cloudflare rule: the verifier
+ * itself reads through the private S3 API and is not affected by the block.
  */
 export class R2VerifierStore implements VerifierStore {
   constructor(private client: S3Client, private bucket: string) {}
 
-  async getText(key: string): Promise<string | null> {
+  private async get(key: string) {
     try {
-      const out = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
-      return (await out.Body?.transformToString("utf-8")) ?? null;
+      return await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
     } catch (err: any) {
       if (err?.name === "NoSuchKey" || err?.$metadata?.httpStatusCode === 404) return null;
       throw err;
     }
+  }
+
+  async getText(key: string): Promise<string | null> {
+    const out = await this.get(key);
+    return out ? ((await out.Body?.transformToString("utf-8")) ?? null) : null;
+  }
+
+  async getBytes(key: string): Promise<Buffer | null> {
+    const out = await this.get(key);
+    if (!out?.Body) return null;
+    return Buffer.from(await out.Body.transformToByteArray());
   }
 
   async putIfAbsent(key: string, body: string, contentType = "application/json"): Promise<boolean> {
@@ -55,7 +64,7 @@ export class R2VerifierStore implements VerifierStore {
     }
   }
 
-  async put(key: string, body: string, contentType = "application/json"): Promise<void> {
+  async put(key: string, body: string | Buffer, contentType = "application/json"): Promise<void> {
     await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType }));
   }
 
@@ -73,22 +82,51 @@ export class R2VerifierStore implements VerifierStore {
   }
 }
 
+/** Puts every key under a folder, so the verifier can share a bucket with other data. */
+export class PrefixedStore implements VerifierStore {
+  constructor(private inner: VerifierStore, readonly prefix: string) {}
+  private k = (key: string) => `${this.prefix}${key}`;
+  getText(key: string) { return this.inner.getText(this.k(key)); }
+  getBytes(key: string) { return this.inner.getBytes(this.k(key)); }
+  putIfAbsent(key: string, body: string, contentType?: string) { return this.inner.putIfAbsent(this.k(key), body, contentType); }
+  put(key: string, body: string | Buffer, contentType?: string) { return this.inner.put(this.k(key), body, contentType); }
+  async list(prefix: string) {
+    return (await this.inner.list(this.k(prefix))).map((key) => key.slice(this.prefix.length));
+  }
+}
+
 /** In memory, for tests and local runs without R2. */
 export class MemoryVerifierStore implements VerifierStore {
-  files = new Map<string, string>();
-  async getText(key: string) { return this.files.get(key) ?? null; }
+  files = new Map<string, string | Buffer>();
+  async getText(key: string) {
+    const v = this.files.get(key);
+    return v === undefined ? null : v.toString();
+  }
+  async getBytes(key: string) {
+    const v = this.files.get(key);
+    return v === undefined ? null : Buffer.isBuffer(v) ? v : Buffer.from(v);
+  }
   async putIfAbsent(key: string, body: string) {
     if (this.files.has(key)) return false;
     this.files.set(key, body);
     return true;
   }
-  async put(key: string, body: string) { this.files.set(key, body); }
+  async put(key: string, body: string | Buffer) { this.files.set(key, body); }
   async list(prefix: string) { return [...this.files.keys()].filter((k) => k.startsWith(prefix)).sort(); }
+}
+
+export function verifierPrefix(): string {
+  const p = (process.env.VERIFIER_PREFIX ?? "verifier/").replace(/^\/+/, "");
+  return p === "" || p.endsWith("/") ? p : `${p}/`;
 }
 
 let cached: VerifierStore | null | undefined;
 
-/** The R2 store from the environment, or null while it is not set up. */
+/**
+ * The verifier's store from the environment (already scoped to VERIFIER_PREFIX),
+ * or null while it is not set up. Credentials default to the R2_* ones the
+ * video upload uses; VERIFIER_R2_ACCESS_KEY_ID / _SECRET_ACCESS_KEY override.
+ */
 export function verifierStoreFromEnv(): VerifierStore | null {
   if (cached !== undefined) return cached;
   const e = process.env;
@@ -108,6 +146,6 @@ export function verifierStoreFromEnv(): VerifierStore | null {
     requestChecksumCalculation: "WHEN_REQUIRED",
     responseChecksumValidation: "WHEN_REQUIRED",
   });
-  cached = new R2VerifierStore(client, bucket);
+  cached = new PrefixedStore(new R2VerifierStore(client, bucket), verifierPrefix());
   return cached;
 }

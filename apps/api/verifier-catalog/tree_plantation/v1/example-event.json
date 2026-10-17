@@ -1,0 +1,19 @@
+{
+  "options": [
+    {
+      "id": "neem-tree-drive",
+      "label": { "en": "Neem tree drive", "hi": "नीम वृक्षारोपण अभियान" },
+      "description": "Neem saplings (Azadirachta indica) planted in the ground. Neem has compound leaves with narrow, toothed leaflets along a central stalk. Local names such as nimb are fine."
+    },
+    {
+      "id": "apple-tree-drive",
+      "label": { "en": "Apple tree drive", "hi": "सेब वृक्षारोपण अभियान" },
+      "description": "Grafted apple saplings (Malus domestica) planted in an orchard: a thin woody stem, often a visible graft joint near the base and a stake. Usually in the hills (Himachal Pradesh, Jammu and Kashmir, Uttarakhand); a plains location should lower confidence."
+    },
+    {
+      "id": "afforestation-drive",
+      "label": { "en": "Afforestation drive", "hi": "वनीकरण अभियान" },
+      "description": "Several native tree saplings planted on open, degraded or community land, in pits or rows. Mixed species are expected. Ornamental pot plants, garden lawns or only shrubs and flowers do not count."
+    }
+  ]
+}

@@ -1,25 +1,24 @@
-import type { SubmissionEnvelope } from "@repo/shared";
+import type { EventOption, SubmissionEnvelope } from "@repo/shared";
 
 /** One earlier PASSED submission of the same participation, as the LLM sees it. */
 export interface PastRecord {
   key: string;
   seqNum: number;
   submittedAt: string;
-  drive: string;
   summary: Record<string, unknown>;
   reasons: string[];
 }
 
 export interface BuiltInputs {
-  /** Values for the {{placeholders}} in the drive's prompt. */
+  /** Values for the {{placeholders}} in the master prompt. */
   vars: Record<string, string>;
-  /** Photos to show the model. Only hosts on the allow list are fetched. */
+  /** Photos to show the model. */
   imageUrls: string[];
 }
 
 export type InputBuilder = (args: {
   envelope: SubmissionEnvelope;
-  driveLabel: string;
+  option: EventOption;
   history: PastRecord[];
 }) => BuiltInputs;
 
@@ -27,14 +26,15 @@ const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /**
- * Tree plantation, version v1. A pure function: the same submission and
+ * Tree plantation, version v1. A pure function: the same submission, option and
  * history always give the same inputs, so a verdict can be traced to exactly
  * what the model was shown.
  *
- * User-written text only ever lands inside the JSON data blocks of the
- * prompt, never in its instructions.
+ * Everything here lands inside the master prompt's data blocks, never in its
+ * instructions: the option text is written by the organiser, the submission by
+ * the user, and neither may change the rules.
  */
-const treePlantationV1: InputBuilder = ({ envelope, driveLabel, history }) => {
+const treePlantationV1: InputBuilder = ({ envelope, option, history }) => {
   const d = envelope.data;
   const loc = (d.location ?? {}) as Record<string, unknown>;
   const submission = {
@@ -48,7 +48,8 @@ const treePlantationV1: InputBuilder = ({ envelope, driveLabel, history }) => {
   };
   return {
     vars: {
-      drive: driveLabel,
+      drive: option.label.en,
+      option: JSON.stringify({ name: option.label.en, lookFor: option.description }, null, 2),
       submission: JSON.stringify(submission, null, 2),
       history: history.length
         ? JSON.stringify(history.map((h) => ({ seqNum: h.seqNum, submittedAt: h.submittedAt, ...h.summary })), null, 2)
@@ -63,7 +64,7 @@ export function summarise(envelope: SubmissionEnvelope): Record<string, unknown>
   const d = envelope.data;
   const loc = (d.location ?? {}) as Record<string, unknown>;
   return {
-    drive: envelope.meta.drive,
+    optionId: envelope.meta.optionId,
     species: str(d.species, 80),
     treeCount: num(d.treeCount),
     plantedOn: str(d.plantedOn, 30),
