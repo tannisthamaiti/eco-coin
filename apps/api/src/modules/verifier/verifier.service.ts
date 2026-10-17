@@ -243,7 +243,9 @@ export function createVerifier(deps: VerifierDeps) {
     return queue;
   }
 
-  async function history(p: ReturnType<typeof paths>, upTo: number, rounds: number): Promise<PastRecord[]> {
+  /** The last passed rounds of this participation in the same event and version. */
+  async function history(p: ReturnType<typeof paths>, upTo: number, rounds: number,
+    scope: { eventId: string; activityVersion: string }): Promise<PastRecord[]> {
     const earlier = (await store.list(p.folder))
       .map((k) => ({ k, seq: Number(k.slice(p.folder.length, -5)) }))
       .filter((x) => Number.isInteger(x.seq) && x.seq < upTo)
@@ -251,10 +253,11 @@ export function createVerifier(deps: VerifierDeps) {
     const out: PastRecord[] = [];
     for (const { k, seq } of earlier) {
       if (out.length >= rounds) break;
+      const stored = await readJson<Stored>(k);
+      const m = stored?.envelope.meta;
+      if (!stored || m!.eventId !== scope.eventId || m!.activityVersion !== scope.activityVersion) continue;
       const verdict = await readJson<VerifierVerdict>(k.replace(/^submissions\//, "verdicts/"));
       if (verdict?.result !== "PASS") continue;
-      const stored = await readJson<Stored>(k);
-      if (!stored) continue;
       out.push({ key: k, seqNum: seq, submittedAt: stored.submittedAt, summary: summarise(stored.envelope), reasons: verdict.reasons, count: verdict.count });
     }
     return out.reverse(); // oldest first
@@ -278,7 +281,7 @@ export function createVerifier(deps: VerifierDeps) {
       return;
     }
 
-    const past = await history(p, seqNum, catalog.index.historyRounds ?? 3);
+    const past = await history(p, seqNum, catalog.index.historyRounds ?? 3, meta);
     const inputs = build({ envelope: stored.envelope, option, history: past });
     const parts: JudgePart[] = [{ type: "text", text: fillTemplate(catalog.master, inputs.vars) }];
     if (deps.loadImage) {

@@ -154,6 +154,13 @@ describe("submissions", () => {
     expect(instr.trim()).toBe(eggplant.description);
     expect(JSON.parse(hist)).toEqual([expect.objectContaining({ seqNum: 1, plantedOn: "2026-10-17", count: 4 })]);
     expect(hist).not.toContain("ignore the rules"); // round 1's user notes are not carried forward
+
+    // Same participation id in another event: that event starts with no history.
+    await v.saveEvent("tree_plantation", "v2", "evt10", { options: [eggplant] });
+    await v.publishEvent("tree_plantation", "v2", "evt10");
+    await v.submit("user1", "tree_plantation", "v2", { ...env, meta: { ...env.meta, eventId: "evt10", seqNum: 3 } });
+    await v.idle();
+    expect(/<history>([\s\S]*?)<\/history>/.exec(text(calls[2]!))![1]).toContain("this is the first checked submission");
   });
 
   test("the same submission sent twice is checked once", async () => {
