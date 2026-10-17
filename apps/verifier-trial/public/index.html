@@ -125,7 +125,7 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
         <label for="sub-lng">Longitude<input id="sub-lng" type="number" step="any" value="85.31"></label>
       </div>
       <label for="sub-notes">Notes<textarea id="sub-notes" placeholder="Optional"></textarea></label>
-      <label for="sub-photos">Photos (up to 3, shrunk before upload)<input id="sub-photos" type="file" accept="image/*" multiple></label>
+      <label for="sub-photos">Photos (up to 3) or one video (about 30 s). From a video, 3 frames are checked.<input id="sub-photos" type="file" accept="image/*,video/*" multiple></label>
       <div class="thumbs" id="thumbs"></div>
       <div class="actions"><button id="submit" type="button">Submit and check</button></div>
       <p class="status" id="sub-status" role="status"></p>
@@ -259,15 +259,54 @@ async function loadOptions() {
 $("load-options").onclick = loadOptions;
 
 let photos = [];
+let video = null; // { file, seconds } when a video was chosen
 $("sub-photos").onchange = async (e) => {
-  photos = [];
+  photos = []; video = null;
   $("thumbs").innerHTML = "";
-  for (const file of [...e.target.files].slice(0, 3)) {
-    const dataUrl = await shrink(file);
-    photos.push(dataUrl);
-    const img = document.createElement("img"); img.src = dataUrl; img.alt = "Selected photo"; $("thumbs").appendChild(img);
-  }
+  const files = [...e.target.files];
+  const clip = files.find((f) => f.type.startsWith("video/"));
+  try {
+    if (clip) {
+      say($("sub-status"), "Taking frames from the video...");
+      const { frames, seconds } = await framesFrom(clip, 3);
+      photos = frames;
+      video = { file: clip, seconds };
+      say($("sub-status"), `Video: ${Math.round(seconds)} s, ${(clip.size / 1048576).toFixed(1)} MB. ${frames.length} frames will be checked.`
+        + (clip.size > 4.4 * 1048576 ? " The clip is over 4.4 MB, so only its frames are kept." : ""));
+    } else {
+      for (const file of files.filter((f) => f.type.startsWith("image/")).slice(0, 3)) photos.push(await shrink(file));
+      say($("sub-status"), "");
+    }
+  } catch (err) { say($("sub-status"), err.message, true); }
+  for (const p of photos) { const img = document.createElement("img"); img.src = p; img.alt = video ? "Frame from the video" : "Selected photo"; $("thumbs").appendChild(img); }
 };
+
+/** Takes n frames spread through the clip (15% to 85%), as shrunk JPEG data URLs. */
+function framesFrom(file, n) {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "auto";
+    const url = URL.createObjectURL(file);
+    v.src = url;
+    v.onerror = () => { URL.revokeObjectURL(url); reject(new Error("This video could not be read in the browser. Try an mp4.")); };
+    v.onloadedmetadata = async () => {
+      const seconds = v.duration;
+      if (!isFinite(seconds) || seconds <= 0) { URL.revokeObjectURL(url); return reject(new Error("Could not read the video's length.")); }
+      const frames = [];
+      for (let i = 0; i < n; i++) {
+        const at = seconds * (0.15 + (0.7 * i) / Math.max(1, n - 1));
+        await new Promise((r) => { v.onseeked = r; v.currentTime = at; });
+        const s = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+        const c = document.createElement("canvas");
+        c.width = Math.round(v.videoWidth * s); c.height = Math.round(v.videoHeight * s);
+        c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+        frames.push(c.toDataURL("image/jpeg", 0.8));
+      }
+      URL.revokeObjectURL(url);
+      resolve({ frames, seconds });
+    };
+  });
+}
 function shrink(file, max = 1280) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -293,12 +332,20 @@ $("submit").onclick = async () => {
     say($("sub-status"), photos.length ? "Uploading photos..." : "Sending...");
     const photoUrls = [];
     for (const p of photos) photoUrls.push((await api("/api/upload", { method: "POST", body: JSON.stringify({ dataUrl: p }) })).url);
+    let videoUrl = "";
+    if (video && video.file.size <= 4.4 * 1048576) {
+      say($("sub-status"), "Uploading the video...");
+      const r = await fetch("/api/video", { method: "POST", headers: { "Content-Type": video.file.type || "video/mp4" }, body: video.file, credentials: "same-origin" });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) videoUrl = d.url; else say($("sub-status"), `The video was not kept (${d.message || r.status}); its frames are still checked.`);
+    }
     say($("sub-status"), "Checking with the LLM. This takes a few seconds...");
     const envelope = {
       meta: { eventId: $("sub-event").value.trim(), activityVersion: $("org-version").value.trim(), participationId: $("sub-part").value.trim(),
               seqNum: Number($("sub-seq").value), optionId: $("sub-option").value },
       data: { species: $("sub-species").value.trim(), treeCount: Number($("sub-count").value), plantedOn: $("sub-date").value,
-              location: { lat: Number($("sub-lat").value), lng: Number($("sub-lng").value) }, notes: $("sub-notes").value.trim(), photoUrls },
+              location: { lat: Number($("sub-lat").value), lng: Number($("sub-lng").value) }, notes: $("sub-notes").value.trim(), photoUrls,
+              ...(video ? { media: `${photoUrls.length} frames from a ${Math.round(video.seconds)}-second video`, videoUrl } : {}) },
     };
     const r = await api("/api/submit", { method: "POST", body: JSON.stringify(envelope) });
     show(r, envelope);

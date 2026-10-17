@@ -44,6 +44,8 @@ const treePlantationV1: InputBuilder = ({ envelope, option, history }) => {
     plantedOn: str(d.plantedOn, 30),
     location: { lat: num(loc.lat), lng: num(loc.lng) },
     photos: Array.isArray(d.photoUrls) ? Math.min(d.photoUrls.length, 3) : 0,
+    // e.g. "3 frames from a 30-second video": tells the model the pictures are one clip, not separate photos
+    media: str(d.media, 80),
     notes: str(d.notes, 500),
   };
   return {
