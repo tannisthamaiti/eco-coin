@@ -71,6 +71,16 @@ describe("events", () => {
     await expect(v.publishEvent("tree_plantation", "v1", "evt1")).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  test("previous events: participants see published ones, organisers also drafts", async () => {
+    const store = await seededStore();
+    const v = createVerifier({ store, judge: judgeReturning(PASS).judge });
+    await v.saveEvent("tree_plantation", "v1", "evt1", EVENT);
+    await v.publishEvent("tree_plantation", "v1", "evt1");
+    await v.saveEvent("tree_plantation", "v1", "evt2", EVENT);
+    expect((await v.listEvents("tree_plantation", "v1")).map((e) => e.eventId)).toEqual(["evt1"]);
+    expect((await v.listEvents("tree_plantation", "v1", true)).map((e) => e.eventId).sort()).toEqual(["evt1", "evt2"]);
+  });
+
   test("duplicate option ids are refused", async () => {
     const store = await seededStore();
     const v = createVerifier({ store, judge: judgeReturning(PASS).judge });

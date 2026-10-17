@@ -86,7 +86,7 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
     <section class="panel" aria-labelledby="org-h" id="org-panel" hidden>
       <h2 id="org-h">1 · Organiser: event and drive options</h2>
       <div class="row">
-        <label for="org-event">Event id<input id="org-event" value="trial-event-1"></label>
+        <label for="org-event">Event id (type a new one, or pick a previous one)<input id="org-event" value="trial-event-1" list="event-list" autocomplete="off"><datalist id="event-list"></datalist></label>
         <label for="org-version">Activity version<input id="org-version" value="v1"></label>
       </div>
       <div id="options" style="display:flex;flex-direction:column;gap:8px"></div>
@@ -107,10 +107,10 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
     <section class="panel" aria-labelledby="sub-h">
       <h2 id="sub-h">2 · Participant: submit</h2>
       <div class="row">
-        <label for="sub-event">Event id<input id="sub-event" value="trial-event-1"></label>
+        <label for="sub-event">Drive event<select id="sub-event"><option value="">Loading events...</option></select></label>
         <label for="sub-option">Drive option<select id="sub-option"><option value="">Load the event's options</option></select></label>
       </div>
-      <div class="actions"><button class="ghost" id="load-options" type="button">Load options</button></div>
+      <div class="actions"><button class="ghost" id="load-options" type="button">Refresh events</button></div>
       <div class="row">
         <label for="sub-part">Participation id<input id="sub-part" value="part-1"></label>
         <label for="sub-seq">Submission number (seqNum)<input id="sub-seq" type="number" min="1" value="1"></label>
@@ -176,7 +176,7 @@ function showApp(user) {
   $("org-panel").hidden = user.role !== "admin";
   $("login-view").hidden = true; $("app").hidden = false;
   drawHist();
-  loadOptions();
+  loadEvents();
 }
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -243,22 +243,40 @@ $("publish-yes").onclick = async () => {
     });
     await api(`/api/event?${evQs()}&action=publish`, { method: "POST" });
     say($("org-status"), "Published. The options are locked for this event.");
-    $("sub-event").value = $("org-event").value;
-    loadOptions();
+    loadEvents($("org-event").value.trim());
   } catch (e) { say($("org-status"), e.message, true); }
 };
 
 // ---------- participant
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 async function loadOptions() {
   try {
     const ev = await api(`/api/event?event=${encodeURIComponent($("sub-event").value.trim())}&version=${encodeURIComponent($("org-version").value.trim())}`);
     if (!ev.publishedAt) throw new Error("This event is not published yet.");
-    $("sub-option").innerHTML = ev.options.map((o) => `<option value="${o.id}">${o.label.en}${o.label.hi ? " · " + o.label.hi : ""}</option>`).join("");
+    $("sub-option").innerHTML = ev.options.map((o) => `<option value="${esc(o.id)}">${esc(o.label.en)}${o.label.hi ? " · " + esc(o.label.hi) : ""}</option>`).join("");
     say($("sub-status"), `${ev.options.length} options loaded. Choose one, add photos or a video, then submit.`);
     return true;
   } catch (e) { say($("sub-status"), e.message, true); return false; }
 }
-$("load-options").onclick = loadOptions;
+// Previous drive events, newest first. Participants see published ones; the
+// organiser's Event id box also suggests drafts.
+async function loadEvents(select) {
+  try {
+    const { events } = await api(`/api/event?version=${encodeURIComponent($("org-version").value.trim())}`);
+    const published = events.filter((e) => e.publishedAt);
+    const keep = select || $("sub-event").value;
+    const day = (t) => (t ? new Date(t).toLocaleDateString() : "");
+    $("sub-event").innerHTML = published.length
+      ? published.map((e) => `<option value="${esc(e.eventId)}">${esc(e.eventId)} · ${esc(e.options.map((o) => o.label.en).join(", "))} · ${day(e.publishedAt)}</option>`).join("")
+      : `<option value="">No published events yet</option>`;
+    if (published.some((e) => e.eventId === keep)) $("sub-event").value = keep;
+    $("event-list").innerHTML = events.map((e) => `<option value="${esc(e.eventId)}">${e.publishedAt ? "published " + day(e.publishedAt) : "draft"}</option>`).join("");
+    if (published.length) await loadOptions();
+    else say($("sub-status"), "No published events yet. The organiser publishes one first.", true);
+  } catch (e) { say($("sub-status"), e.message, true); }
+}
+$("load-options").onclick = () => loadEvents();
+$("sub-event").onchange = loadOptions;
 
 let photos = [];
 let video = null; // { file, seconds } when a video was chosen

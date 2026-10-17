@@ -141,6 +141,23 @@ export function createVerifier(deps: VerifierDeps) {
     return ev;
   }
 
+  /** Every event of this activity version, newest first: published ones, plus drafts when asked. */
+  async function listEvents(template: string, version: string, withDrafts = false) {
+    [template, version].forEach((v, i) => assertId(v, ["template", "version"][i]!));
+    const base = `events/${template}/${version}/`;
+    const keys = await store.list(base);
+    const ids = [...new Set(keys.map((key) => key.slice(base.length).split("/")[0]!).filter(Boolean))];
+    const out = [];
+    for (const id of ids) {
+      const has = (f: string) => keys.includes(`${base}${id}/${f}`);
+      if (!has("published.json") && !(withDrafts && has("draft.json"))) continue;
+      const ev = await readJson<VerifierEvent>(`${base}${id}/${has("published.json") ? "published" : "draft"}.json`);
+      if (ev) out.push({ eventId: id, publishedAt: ev.publishedAt ?? null, savedAt: ev.savedAt,
+                         options: ev.options.map((o) => ({ id: o.id, label: o.label })) });
+    }
+    return out.sort((a, b) => (b.publishedAt ?? b.savedAt).localeCompare(a.publishedAt ?? a.savedAt));
+  }
+
   /** The options a participant may choose: only from a published event. */
   async function options(template: string, version: string, eventId: string): Promise<EventOption[]> {
     const ev = await getEvent(template, version, eventId);
@@ -320,7 +337,7 @@ export function createVerifier(deps: VerifierDeps) {
   }
 
   return {
-    saveEvent, publishEvent, getEvent, options, submit, status,
+    saveEvent, publishEvent, getEvent, listEvents, options, submit, status,
     /** Waits until queued checks finish (tests, and serverless hosts that must not return early). */
     idle: () => queue,
   };
