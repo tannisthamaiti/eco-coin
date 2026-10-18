@@ -3,7 +3,9 @@ import { cerebrasConfigured, cerebrasJson } from "../../api/src/modules/verifica
 import { makeImageLoader } from "../../api/src/modules/verifier/verifier.images.js";
 import { indexKind, verifierIndexFromEnv } from "../../api/src/modules/verifier/verifier.index.js";
 import { createVerifier, type Verifier } from "../../api/src/modules/verifier/verifier.service.js";
-import { verifierPrefix, verifierStoreFromEnv, type VerifierStore } from "../../api/src/modules/verifier/verifier.store.js";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { verifierPrefix, verifierR2FromEnv, verifierStoreFromEnv, type VerifierStore } from "../../api/src/modules/verifier/verifier.store.js";
 import { authConfigured, readSession, type Role, type Session } from "./auth.js";
 
 /**
@@ -34,6 +36,17 @@ export function setup(): { verifier: Verifier; store: VerifierStore } {
             return { value: out.value, model: out.model };
           },
           loadImage: makeImageLoader({ store, publicBase: process.env.R2_PUBLIC_BASE_URL, prefix: verifierPrefix() }),
+          // Recitation options: the video must be one of the user's own uploads (/api/video-upload);
+          // the Hetzner worker gets a 6-hour signed link, because the public domain blocks this folder.
+          videoKeyOf: (videoUrl, userId) => {
+            const base = (process.env.R2_PUBLIC_BASE_URL ?? "").replace(/\/+$/, "") + "/";
+            const key = videoUrl.startsWith(base) ? decodeURIComponent(videoUrl.slice(base.length)) : "";
+            return key.startsWith(`${verifierPrefix()}videos/${userId}/`) && !key.includes("..") ? key : null;
+          },
+          clipUrl: async (key) => {
+            const r2 = verifierR2FromEnv()!;
+            return getSignedUrl(r2.client, new GetObjectCommand({ Bucket: r2.bucket, Key: key }), { expiresIn: 6 * 3600 });
+          },
         })
       : null;
   }

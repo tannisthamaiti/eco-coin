@@ -1,0 +1,7 @@
+--index-url https://download.pytorch.org/whl/cpu
+--extra-index-url https://pypi.org/simple
+# torch/torchaudio must match the versions mms_fa_int8.pt was saved with (tools/make_model.py).
+torch==2.14.1
+torchaudio==2.11.0
+numpy
+uroman

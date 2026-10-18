@@ -63,6 +63,8 @@ export const WorkerResultSchema = z.object({
     }),
   ),
   error: z.string().max(1000).optional(),
+  /** Whole-recital jobs: whether the stanzas heard came in the piece's order. */
+  inOrder: z.boolean().optional(),
 });
 export type WorkerResultDto = z.infer<typeof WorkerResultSchema>;
 
@@ -70,6 +72,8 @@ export type WorkerResultDto = z.infer<typeof WorkerResultSchema>;
 export interface WorkerJobDto {
   id: string;
   tries: number;
+  /** "full": one video of the whole recital (clips has one entry, stanza "*"). Absent: one clip per stanza. */
+  mode?: 'full';
   clips: { stanza: string; url: string }[];
 }
 

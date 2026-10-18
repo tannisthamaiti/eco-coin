@@ -245,6 +245,73 @@ describe("submissions", () => {
   });
 });
 
+describe("recitation options (checked by the Hetzner worker)", () => {
+  async function recitationReady(clock: { t: Date }) {
+    const store = await seededStore();
+    const { judge, calls } = judgeReturning(PASS);
+    const v = createVerifier({
+      store, judge, now: () => clock.t,
+      videoKeyOf: (url, user) => (url.startsWith(`https://videos.example.org/videos/${user}/`) ? url.slice("https://videos.example.org/".length) : null),
+      clipUrl: async (key) => `https://signed.example.org/${key}?sig=1`,
+    });
+    const paani = { id: "paani", label: { en: "Paani Baawni recitation", hi: "" }, description: "Recite the whole piece.", check: "recitation" as const };
+    await v.saveEvent("tree_plantation", "v1", "evt1", { options: [paani] });
+    await v.publishEvent("tree_plantation", "v1", "evt1");
+    const env = (seqNum: number, videoUrl = "https://videos.example.org/videos/user1/2026-10-18/a.mp4"): SubmissionEnvelope => ({
+      meta: { eventId: "evt1", activityVersion: "v1", participationId: "part1", seqNum, optionId: "paani" },
+      data: { videoUrl, media: "one video" },
+    });
+    return { v, calls, env };
+  }
+  const results = (pass: number, total: number) =>
+    Array.from({ length: total }, (_, i) => ({ stanza: `s${String(i + 1).padStart(2, "0")}`, outcome: (i < pass ? "pass" : "fail") as "pass" | "fail", detail: "x" }));
+
+  test("goes to the worker instead of the LLM, and the worker's answer becomes the verdict", async () => {
+    const clock = { t: new Date("2026-10-18T10:00:00Z") };
+    const { v, calls, env } = await recitationReady(clock);
+    await v.submit("user1", "tree_plantation", "v1", env(1));
+    await v.idle();
+    expect(calls).toHaveLength(0); // no LLM call
+    expect((await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1)).status).toBe("checking");
+
+    const job = await v.claimRecitation();
+    expect(job).toMatchObject({ tries: 1, mode: "full", clips: [{ stanza: "*", url: "https://signed.example.org/videos/user1/2026-10-18/a.mp4?sig=1" }] });
+    expect(await v.claimRecitation()).toBeNull(); // held by the first worker
+
+    expect(await v.finishRecitation(job!.id, { outcome: "passed", results: results(25, 29), inOrder: true })).toEqual({ status: "PASS" });
+    const s = await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1);
+    expect(s.verdict).toMatchObject({ result: "PASS", score: 0.86, count: 25, model: expect.stringContaining("recitation") });
+    expect(s.verdict!.reasons[0]).toBe("25 of 29 stanzas were heard in the recording.");
+    expect(s.verdict!.findings![0]).toMatch(/^Not heard: s26, s27, s28, s29$/);
+    expect(await v.claimRecitation()).toBeNull();
+  });
+
+  test("a quiet worker loses the job, retries are counted, then a person decides", async () => {
+    const clock = { t: new Date("2026-10-18T10:00:00Z") };
+    const { v, env } = await recitationReady(clock);
+    await v.submit("user1", "tree_plantation", "v1", env(1));
+    await v.idle();
+    const first = await v.claimRecitation();
+    clock.t = new Date(clock.t.getTime() + 31 * 60_000);
+    await expect(v.finishRecitation(first!.id, { outcome: "passed", results: results(29, 29) })).rejects.toMatchObject({ statusCode: 409 });
+    expect((await v.claimRecitation())!.tries).toBe(2);
+    expect(await v.finishRecitation(first!.id, { outcome: "retry", results: [], error: "ffmpeg failed" })).toEqual({ status: "checking" });
+    expect((await v.claimRecitation())!.tries).toBe(3);
+    expect(await v.finishRecitation(first!.id, { outcome: "retry", results: [], error: "ffmpeg failed" })).toEqual({ status: "UNCERTAIN" });
+    expect((await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1)).verdict!.result).toBe("UNCERTAIN");
+  });
+
+  test("without a video of the user's own, it is UNCERTAIN at once", async () => {
+    const clock = { t: new Date("2026-10-18T10:00:00Z") };
+    const { v, env } = await recitationReady(clock);
+    await v.submit("user1", "tree_plantation", "v1", env(1, "https://videos.example.org/videos/someone-else/x.mp4"));
+    await v.idle();
+    const s = await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1);
+    expect(s.verdict).toMatchObject({ result: "UNCERTAIN" });
+    expect(await v.claimRecitation()).toBeNull();
+  });
+});
+
 describe("index table", () => {
   test("a row is written on submit and updated with the verdict", async () => {
     const { v, index } = await ready({ judge: judgeReturning(PASS).judge });

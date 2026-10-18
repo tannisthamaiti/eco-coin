@@ -46,15 +46,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .verdict.FAIL { border-color: var(--fail); background: var(--fail-soft); }
 .verdict.UNCERTAIN { border-color: var(--unc); background: var(--unc-soft); }
 .pill { font: 600 13px var(--mono); }
-.tabs { display: flex; gap: 8px; flex-wrap: wrap; }
-.tabs button { background: transparent; color: var(--accent); }
-.tabs button[aria-selected="true"] { background: var(--accent); color: #fff; }
-.off-tab { display: none !important; }
-.rec-list { display: flex; flex-direction: column; gap: 12px; padding-left: 20px; margin: 0; }
-.rec-list li { border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 10px 12px; }
-.rec-lines { white-space: pre-line; margin: 6px 0; }
-.rec-list video, .recq video { width: 100%; max-width: 360px; border-radius: 8px; }
-.recq { border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 12px; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .verdict ul { margin: 0; padding-left: 18px; font-size: 14px; }
 .meta { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -90,13 +81,9 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
   <div id="app" hidden style="display:flex;flex-direction:column;gap:18px">
   <div class="userbar"><span>Logged in as <b id="who"></b><span class="role" id="who-role"></span></span>
     <button class="ghost" id="logout" type="button">Log out</button></div>
-  <div class="tabs" role="tablist" aria-label="Activity">
-    <button type="button" role="tab" id="tab-tree" aria-selected="true">Tree drives</button>
-    <button type="button" role="tab" id="tab-paani" aria-selected="false">Paani Baawni recitation</button>
-  </div>
 
   <div class="grid">
-    <section class="panel" aria-labelledby="org-h" id="org-panel" data-tab="tree" hidden>
+    <section class="panel" aria-labelledby="org-h" id="org-panel" hidden>
       <h2 id="org-h">1 · Organiser: event and drive options</h2>
       <div class="row">
         <label for="org-event">Event id (type a new one, or pick a previous one)<input id="org-event" value="trial-event-1" list="event-list" autocomplete="off"><datalist id="event-list"></datalist></label>
@@ -117,7 +104,7 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
       <p class="status" id="org-status" role="status"></p>
     </section>
 
-    <section class="panel" aria-labelledby="sub-h" data-tab="tree">
+    <section class="panel" aria-labelledby="sub-h">
       <h2 id="sub-h">2 · Participant: submit</h2>
       <div class="row">
         <label for="sub-event">Drive event<select id="sub-event"><option value="">Loading events...</option></select></label>
@@ -143,26 +130,10 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
       <div id="result"></div>
     </section>
 
-    <section class="panel" aria-labelledby="rec-h" data-tab="paani">
-      <h2 id="rec-h">Paani Baawni recitation</h2>
-      <p class="muted">You get 8 stanzas in a random order. Record yourself reciting each one (up to 25 s each, music is fine), then send them all. The check runs in the background; the result comes within 24 hours.</p>
-      <div class="actions"><button id="rec-start" type="button">Start or continue my recitation</button></div>
-      <p class="status" id="rec-status" role="status"></p>
-      <ol id="rec-stanzas" class="rec-list"></ol>
-      <div class="actions"><button id="rec-send" type="button" hidden>Send all stanzas</button></div>
-      <h3>My recitations</h3>
-      <div id="rec-mine" class="muted">None yet.</div>
-    </section>
 
-    <section class="panel" aria-labelledby="recq-h" id="rec-officer" data-tab="paani" hidden>
-      <h2 id="recq-h">Officer: recitations to decide</h2>
-      <div class="actions"><button class="ghost" id="recq-load" type="button">Refresh</button></div>
-      <p class="status" id="recq-status" role="status"></p>
-      <div id="recq-list"></div>
-    </section>
   </div>
 
-  <section class="panel" aria-labelledby="hist-h" data-tab="tree">
+  <section class="panel" aria-labelledby="hist-h">
     <h2 id="hist-h">3 · Results in this browser</h2>
     <div class="table-box"><table>
       <thead><tr><th>Event</th><th>Option</th><th>Participation</th><th>#</th><th>Result</th><th>Score</th><th>Reasons</th></tr></thead>
@@ -203,13 +174,9 @@ function showApp(user) {
   me = user;
   $("who").textContent = user.username; $("who-role").textContent = user.role;
   $("org-panel").hidden = user.role !== "admin";
-  $("rec-officer").hidden = user.role !== "admin";
   $("login-view").hidden = true; $("app").hidden = false;
   drawHist();
   loadEvents();
-  let tab = "tree";
-  try { tab = localStorage.getItem("vt-tab") || "tree"; } catch {}
-  showTab(tab === "paani" ? "paani" : "tree");
 }
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -233,11 +200,16 @@ function optionRow(o = { id: "", label: { en: "", hi: "" }, description: "" }, i
     <label>Name (English)<input data-k="en" value=""></label>
     <label>Name (Hindi)<input data-k="hi" value=""></label>
     <button class="ghost" type="button" aria-label="Remove option">Remove</button>
+    <label style="grid-column:1/-1">Check<select data-k="check">
+      <option value="llm">Photos or video frames, checked by the LLM at once</option>
+      <option value="recitation">Recitation: one video of the whole Paani Baawni, audio checked on Hetzner (within 24 h)</option>
+    </select></label>
     <label style="grid-column:1/-1">Instructions for the LLM: what the plants look like, and what to count or check<textarea data-k="description" placeholder="e.g. Eggplant (brinjal) plants growing in a field or kitchen garden: broad fuzzy grey-green leaves, purple flowers or fruit. Count the eggplant plants."></textarea></label>`;
   div.querySelector('[data-k="id"]').value = o.id;
   div.querySelector('[data-k="en"]').value = o.label.en;
   div.querySelector('[data-k="hi"]').value = o.label.hi || "";
   div.querySelector('[data-k="description"]').value = o.description;
+  div.querySelector('[data-k="check"]').value = o.check === "recitation" ? "recitation" : "llm";
   div.querySelectorAll("input,textarea").forEach((el, j) => el.id = `opt-${i}-${j}`);
   div.querySelector("button").onclick = () => div.remove();
   return div;
@@ -248,6 +220,7 @@ function readOptions() {
     id: d.querySelector('[data-k="id"]').value.trim(),
     label: { en: d.querySelector('[data-k="en"]').value.trim(), hi: d.querySelector('[data-k="hi"]').value.trim() },
     description: d.querySelector('[data-k="description"]').value.trim(),
+    check: d.querySelector('[data-k="check"]').value,
   }));
 }
 const evQs = () => `event=${encodeURIComponent($("org-event").value.trim())}&version=${encodeURIComponent($("org-version").value.trim())}`;
@@ -282,10 +255,16 @@ $("publish-yes").onclick = async () => {
 
 // ---------- participant
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+let optionChecks = {};
+const isRecitation = () => optionChecks[$("sub-option").value] === "recitation";
+$("sub-option").onchange = () => say($("sub-status"), isRecitation()
+  ? "Recitation: choose ONE video of the whole Paani Baawni. Its sound is checked on the server; the result comes within 24 hours."
+  : "Add up to 3 photos or one video, then submit.");
 async function loadOptions() {
   try {
     const ev = await api(`/api/event?event=${encodeURIComponent($("sub-event").value.trim())}&version=${encodeURIComponent($("org-version").value.trim())}`);
     if (!ev.publishedAt) throw new Error("This event is not published yet.");
+    optionChecks = Object.fromEntries(ev.options.map((o) => [o.id, o.check === "recitation" ? "recitation" : "llm"]));
     $("sub-option").innerHTML = ev.options.map((o) => `<option value="${esc(o.id)}">${esc(o.label.en)}${o.label.hi ? " · " + esc(o.label.hi) : ""}</option>`).join("");
     say($("sub-status"), `${ev.options.length} options loaded. Choose one, add photos or a video, then submit.`);
     return true;
@@ -416,161 +395,6 @@ async function uploadVideoToR2(file, statusEl = $("sub-status")) {
 }
 
 
-// ---------- Paani Baawni recitation (checked on Hetzner, in the background)
-const REC_SECONDS = 25;
-let rec = null;            // the open attempt
-const recClips = {};       // stanza id -> { key } once uploaded
-const STATUS_WORDS = {
-  recording: "Recording", queued: "Waiting for the check", processing: "Being checked", passed: "Passed, waiting for an officer",
-  review: "An officer will listen", failed: "Did not match, you may try again", approved: "Approved", rejected: "Rejected",
-};
-
-function recDraw() {
-  const ol = $("rec-stanzas"); ol.innerHTML = "";
-  if (!rec) { $("rec-send").hidden = true; return; }
-  const editable = rec.status === "recording";
-  rec.stanzas.forEach((st, i) => {
-    const li = document.createElement("li");
-    const done = recClips[st.id];
-    li.innerHTML = `<strong>Stanza ${i + 1}</strong><p class="rec-lines"></p><div class="actions"></div><p class="status" role="status"></p>`;
-    li.querySelector(".rec-lines").textContent = st.lines.join("\n");
-    const acts = li.querySelector(".actions"), stEl = li.querySelector(".status");
-    if (done) say(stEl, "Recorded and uploaded.");
-    if (editable) {
-      const recBtn = document.createElement("button"); recBtn.type = "button"; recBtn.className = "ghost";
-      recBtn.textContent = done ? "Record again" : "Record";
-      recBtn.onclick = () => recRecord(st.id, li, stEl);
-      const pick = document.createElement("label"); pick.className = "muted";
-      pick.innerHTML = `or choose a video <input type="file" accept="video/*">`;
-      pick.querySelector("input").onchange = (e) => e.target.files[0] && recUpload(st.id, e.target.files[0], stEl);
-      acts.append(recBtn, pick);
-    }
-    ol.appendChild(li);
-  });
-  const all = rec.stanzas.every((st) => recClips[st.id]);
-  $("rec-send").hidden = !editable;
-  $("rec-send").disabled = !all;
-  say($("rec-status"), editable
-    ? (all ? "All stanzas are recorded. Send them when you are ready." : `${rec.stanzas.filter((st) => recClips[st.id]).length} of ${rec.stanzas.length} stanzas recorded.`)
-    : `Status: ${STATUS_WORDS[rec.status] || rec.status}.`);
-}
-
-async function recUpload(stanzaId, file, statusEl) {
-  try {
-    recClips[stanzaId] = await uploadVideoToR2(file, statusEl);
-    recDraw();
-  } catch (e) { say(statusEl, `Upload failed: ${e.message}`, true); }
-}
-
-async function recRecord(stanzaId, li, statusEl) {
-  let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: true }); }
-  catch { return say(statusEl, "The camera or microphone could not be opened. You can choose a video file instead.", true); }
-  const preview = document.createElement("video"); preview.muted = true; preview.playsInline = true; preview.srcObject = stream;
-  li.appendChild(preview); preview.play().catch(() => {});
-  const type = ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
-  const mr = new MediaRecorder(stream, type ? { mimeType: type, videoBitsPerSecond: 800000 } : {});
-  const chunks = [];
-  mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  const stop = document.createElement("button"); stop.type = "button"; stop.textContent = "Stop";
-  li.querySelector(".actions").appendChild(stop);
-  let left = REC_SECONDS;
-  const tick = setInterval(() => {
-    left--; say(statusEl, `Recording... ${left} s left`);
-    if (left <= 0 && mr.state === "recording") mr.stop();
-  }, 1000);
-  mr.onstop = async () => {
-    clearInterval(tick); stream.getTracks().forEach((t) => t.stop()); preview.remove(); stop.remove();
-    const blobType = (mr.mimeType || "video/webm").split(";")[0];
-    const file = new File(chunks, `${stanzaId}.${blobType.includes("mp4") ? "mp4" : "webm"}`, { type: blobType });
-    await recUpload(stanzaId, file, statusEl);
-  };
-  stop.onclick = () => { if (mr.state === "recording") mr.stop(); };
-  say(statusEl, `Recording... ${left} s left`);
-  mr.start(1000);
-}
-
-$("rec-start").onclick = async () => {
-  try {
-    rec = await api("/api/recitation?action=start", { method: "POST" });
-    for (const k of Object.keys(recClips)) delete recClips[k];
-    rec.clips.forEach((c) => { recClips[c.stanza] = { key: c.key }; });
-    recDraw();
-  } catch (e) { say($("rec-status"), e.message, true); }
-};
-
-$("rec-send").onclick = async () => {
-  try {
-    const clips = rec.stanzas.map((st) => ({ stanza: st.id, key: recClips[st.id].key }));
-    rec = await api(`/api/recitation?action=submit&id=${encodeURIComponent(rec.id)}`, { method: "POST", body: JSON.stringify({ clips }) });
-    recDraw(); recMine();
-  } catch (e) { say($("rec-status"), e.message, true); }
-};
-
-async function recMine() {
-  try {
-    const list = await api("/api/recitation?action=mine");
-    $("rec-mine").innerHTML = list.length ? "" : "None yet.";
-    for (const a of list) {
-      const p = document.createElement("p");
-      const passed = a.results.filter((x) => x.outcome === "pass").length;
-      p.textContent = `${new Date(a.createdAt).toLocaleString()} · ${STATUS_WORDS[a.status] || a.status}` +
-        (a.results.length ? ` · ${passed} of ${a.results.length} stanzas matched` : "") + (a.reason ? ` · ${a.reason}` : "");
-      $("rec-mine").appendChild(p);
-    }
-  } catch { /* shown on the next action */ }
-}
-
-async function recQueue() {
-  try {
-    const items = await api("/api/recitation?action=queue&status=passed,review,failed");
-    $("recq-list").innerHTML = "";
-    say($("recq-status"), items.length ? `${items.length} waiting.` : "Nothing waiting.");
-    for (const a of items) {
-      const div = document.createElement("div"); div.className = "recq";
-      div.innerHTML = `<strong></strong><span class="muted"></span><div class="clips"></div>
-        <label>Reason (optional)<input maxlength="500"></label>
-        <div class="actions"><button type="button">Approve</button><button type="button" class="ghost">Reject</button></div><p class="status" role="status"></p>`;
-      div.querySelector("strong").textContent = `${a.userId} · ${STATUS_WORDS[a.status] || a.status}`;
-      div.querySelector(".muted").textContent = `Sent ${new Date(a.submittedAt).toLocaleString()} · reward ${a.reward}`;
-      a.stanzas.forEach((st, i) => {
-        const res = a.results.find((x) => x.stanza === st.id);
-        const box = document.createElement("div");
-        box.innerHTML = `<span class="pill"></span>`;
-        const score = res && typeof res.score === "number" ? ` (score ${res.score.toFixed(2)}, best decoy ${typeof res.decoyMax === "number" ? res.decoyMax.toFixed(2) : "?"})` : "";
-        box.querySelector(".pill").textContent = `Stanza ${i + 1}: ${res ? res.outcome : "no result"}${score}`;
-        if (a.clipUrls[st.id]) {
-          const v = document.createElement("video"); v.controls = true; v.preload = "none"; v.src = a.clipUrls[st.id];
-          box.appendChild(v);
-        }
-        div.querySelector(".clips").appendChild(box);
-      });
-      const [ok, no] = div.querySelectorAll(".actions button");
-      const decide = async (decision) => {
-        try {
-          await api(`/api/recitation?action=review&id=${encodeURIComponent(a.id)}`, {
-            method: "POST", body: JSON.stringify({ decision, reason: div.querySelector("input").value.trim() || undefined }),
-          });
-          div.remove();
-        } catch (e) { say(div.querySelector(".status"), e.message, true); }
-      };
-      ok.onclick = () => decide("APPROVED"); no.onclick = () => decide("REJECTED");
-      $("recq-list").appendChild(div);
-    }
-  } catch (e) { say($("recq-status"), e.message, true); }
-}
-$("recq-load").onclick = recQueue;
-
-// Two activities, one page: tree drives, and the Paani Baawni recitation.
-function showTab(name) {
-  document.querySelectorAll("[data-tab]").forEach((el) => el.classList.toggle("off-tab", el.dataset.tab !== name));
-  $("tab-tree").setAttribute("aria-selected", String(name === "tree"));
-  $("tab-paani").setAttribute("aria-selected", String(name === "paani"));
-  try { localStorage.setItem("vt-tab", name); } catch {}
-  if (name === "paani") { recMine(); if (me?.role === "admin") recQueue(); }
-}
-$("tab-tree").onclick = () => showTab("tree");
-$("tab-paani").onclick = () => showTab("paani");
 
 $("submit").onclick = async () => {
   const btn = $("submit");
@@ -580,7 +404,8 @@ $("submit").onclick = async () => {
     if (!$("sub-option").value) throw new Error("Choose a drive option first.");
     say($("sub-status"), photos.length ? "Uploading photos..." : "Sending...");
     const photoUrls = [];
-    for (const p of photos) photoUrls.push((await api("/api/upload", { method: "POST", body: JSON.stringify({ dataUrl: p }) })).url);
+    if (isRecitation() && !video) throw new Error("This option is a recitation: choose one video of the whole Paani Baawni first.");
+    if (!isRecitation()) for (const p of photos) photoUrls.push((await api("/api/upload", { method: "POST", body: JSON.stringify({ dataUrl: p }) })).url);
     let videoUrl = "";
     if (video) {
       try { videoUrl = (await uploadVideoToR2(video.file)).url; }
@@ -603,7 +428,12 @@ $("submit").onclick = async () => {
 };
 
 function show(r, envelope) {
-  if (r.status !== "checked") { $("result").innerHTML = `<p class="muted">Still checking. Submit the same details again in a moment to see the result.</p>`; return; }
+  if (r.status !== "checked") {
+    $("result").innerHTML = optionChecks[envelope.meta.optionId] === "recitation"
+      ? `<p class="muted">The recitation is being checked on the server (usually a few minutes, at most 24 hours). Press Submit and check again later with the same details to see the result.</p>`
+      : `<p class="muted">Still checking. Submit the same details again in a moment to see the result.</p>`;
+    return;
+  }
   const v = r.verdict;
   const div = document.createElement("div");
   div.className = `verdict ${v.result}`;

@@ -7,6 +7,7 @@ import {
   type VerifierEvent,
   type VerifierSubmissionStatus,
   type VerifierVerdict,
+  type WorkerResultDto,
 } from "@repo/shared";
 import { ApiError } from "../../utils/api-response.js";
 import { CatalogError, loadCatalog, sha256 } from "./verifier.catalog.js";
@@ -42,7 +43,22 @@ export interface VerifierDeps {
   maxAttempts?: number;
   /** A submission still unchecked after this long is retried when someone asks for it. */
   retryAfterMs?: number;
+  /**
+   * Recitation options: the R2 key of the video a submission names (data.videoUrl),
+   * or null when it is not one of this user's own uploads; and a link the Hetzner
+   * worker can download it from. Without these, recitation options are UNCERTAIN.
+   */
+  videoKeyOf?: (videoUrl: string, userId: string) => string | null;
+  clipUrl?: (key: string) => Promise<string>;
+  /** How long a worker may hold a recitation job before another may take it. */
+  claimTimeoutMs?: number;
 }
+
+/** A recitation job as stored for the Hetzner worker. */
+type ExternalJob = {
+  template: string; version: string; userId: string; eventId: string; participationId: string; seqNum: number;
+  videoKey: string; promptSha256: string; optionSha256: string; queuedAt: string;
+};
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const pad = (n: number) => String(n).padStart(6, "0");
@@ -55,6 +71,7 @@ export function createVerifier(deps: VerifierDeps) {
   const now = deps.now ?? (() => new Date());
   const maxAttempts = deps.maxAttempts ?? 3;
   const retryAfterMs = deps.retryAfterMs ?? 2 * 60 * 1000;
+  const claimTimeoutMs = deps.claimTimeoutMs ?? 30 * 60 * 1000;
 
   const inFlight = new Set<string>();
   let queue: Promise<unknown> = Promise.resolve();
@@ -283,6 +300,11 @@ export function createVerifier(deps: VerifierDeps) {
       return;
     }
 
+    if (option.check === "recitation") {
+      await queueRecitation(p, stored, catalog.promptSha256, optionSha256);
+      return;
+    }
+
     const past = await history(p, seqNum, catalog.index.historyRounds ?? 3, meta);
     const inputs = build({ envelope: stored.envelope, option, history: past });
     const parts: JudgePart[] = [{ type: "text", text: fillTemplate(catalog.master, inputs.vars) }];
@@ -320,6 +342,111 @@ export function createVerifier(deps: VerifierDeps) {
     }
   }
 
+  // ---------------------------------------------------------------- recitation (checked on Hetzner)
+  //
+  //   external/recitation/jobs/<jobId>.json            the job: which submission, which video
+  //   external/recitation/queue/<submitted>-<jobId>    waiting for the worker; removed once decided
+  //   external/recitation/leases/<jobId>/<n>.json      the worker's n-th claim, written once
+  //   external/recitation/released/<jobId>/<n>.json    claim n gave up (retry), no need to wait
+
+  const X = "external/recitation/";
+  const jobIdOf = (submissionKey: string) => sha256(submissionKey).slice(0, 24);
+  const compact = (iso: string) => iso.replace(/[-:.TZ]/g, "").slice(0, 17);
+
+  async function queueRecitation(p: ReturnType<typeof paths>, stored: Stored, promptSha256: string, optionSha256: string) {
+    const { meta, data } = stored.envelope;
+    const videoKey = typeof data.videoUrl === "string" && deps.videoKeyOf ? deps.videoKeyOf(data.videoUrl, stored.userId) : null;
+    if (!videoKey || !deps.clipUrl) {
+      await decide(p, stored, uncertain("No recitation video was kept with this submission, so it cannot be checked."),
+        "none", "", [], promptSha256, optionSha256);
+      return;
+    }
+    const id = jobIdOf(p.submission);
+    const job: ExternalJob = {
+      template: stored.template, version: stored.version, userId: stored.userId, eventId: meta.eventId,
+      participationId: meta.participationId, seqNum: meta.seqNum, videoKey, promptSha256, optionSha256,
+      queuedAt: now().toISOString(),
+    };
+    if (await store.putIfAbsent(`${X}jobs/${id}.json`, JSON.stringify(job))) {
+      await store.put(`${X}queue/${compact(stored.submittedAt)}-${id}.json`, JSON.stringify({ id }));
+    }
+  }
+
+  async function leasesOf(id: string) {
+    const n = (await store.list(`${X}leases/${id}/`)).length;
+    if (n === 0) return { n, live: false };
+    if (await store.getText(`${X}released/${id}/${n}.json`)) return { n, live: false };
+    const lease = await readJson<{ claimedAt: string }>(`${X}leases/${id}/${n}.json`);
+    return { n, live: !!lease && now().getTime() - Date.parse(lease.claimedAt) < claimTimeoutMs };
+  }
+
+  async function jobContext(id: string) {
+    const job = /^[0-9a-f]{24}$/.test(id) ? await readJson<ExternalJob>(`${X}jobs/${id}.json`) : null;
+    if (!job) throw new ApiError(404, "No such recitation job.");
+    const p = paths(job.template, job.userId, job.eventId, job.participationId, job.seqNum);
+    const stored = await readJson<Stored>(p.submission);
+    if (!stored) throw new ApiError(404, "The submission for this job is missing.");
+    return { job, p, stored };
+  }
+
+  async function dropFromQueue(id: string) {
+    for (const k of await store.list(`${X}queue/`)) if (k.endsWith(`-${id}.json`)) await store.delete?.(k);
+  }
+
+  /** The Hetzner worker asks for the next recitation to check: oldest first, one claim per try. */
+  async function claimRecitation(): Promise<{ id: string; tries: number; mode: "full"; clips: { stanza: string; url: string }[] } | null> {
+    for (const qkey of await store.list(`${X}queue/`)) {
+      const id = qkey.slice(qkey.lastIndexOf("-") + 1, -".json".length);
+      const ctx = await jobContext(id).catch(() => null);
+      if (!ctx || (await store.getText(ctx.p.verdict))) {
+        await store.delete?.(qkey);
+        continue;
+      }
+      const { n, live } = await leasesOf(id);
+      if (live) continue;
+      if (n >= maxAttempts) {
+        await decide(ctx.p, ctx.stored, uncertain(`The recitation checker gave up after ${n} tries; a person should listen.`),
+          "none", "", [], ctx.job.promptSha256, ctx.job.optionSha256);
+        await store.delete?.(qkey);
+        continue;
+      }
+      if (!(await store.putIfAbsent(`${X}leases/${id}/${n + 1}.json`, JSON.stringify({ claimedAt: now().toISOString() })))) continue;
+      return { id, tries: n + 1, mode: "full", clips: [{ stanza: "*", url: await deps.clipUrl!(ctx.job.videoKey) }] };
+    }
+    return null;
+  }
+
+  /** The worker's answer becomes the submission's verdict, in the same shape as an LLM verdict. */
+  async function finishRecitation(id: string, data: WorkerResultDto): Promise<{ status: string }> {
+    const { job, p, stored } = await jobContext(id);
+    const { n, live } = await leasesOf(id);
+    if ((await store.getText(p.verdict)) || n === 0 || !live) throw new ApiError(409, "This job is not being checked any more.");
+
+    if (data.outcome === "retry") {
+      await store.putIfAbsent(`${X}released/${id}/${n}.json`, JSON.stringify({ error: data.error ?? null, at: now().toISOString() }));
+      if (n < maxAttempts) return { status: "checking" };
+      await decide(p, stored, uncertain(`The recitation checker could not read the video after ${n} tries: ${(data.error ?? "").slice(0, 200)}`),
+        "none", JSON.stringify(data), [], job.promptSha256, job.optionSha256);
+      await dropFromQueue(id);
+      return { status: "UNCERTAIN" };
+    }
+
+    const heard = data.results.filter((r) => r.outcome === "pass").length;
+    const total = data.results.length;
+    const missed = data.results.filter((r) => r.outcome !== "pass").map((r) => r.stanza);
+    const result = data.outcome === "passed" ? "PASS" : data.outcome === "failed" ? "FAIL" : "UNCERTAIN";
+    const reasons = [`${heard} of ${total} stanzas were heard in the recording.`];
+    if (data.inOrder !== undefined) reasons.push(data.inOrder ? "They came in the order of the piece." : "They did not come in the order of the piece.");
+    if (data.error) reasons.push(`Checker note: ${data.error.slice(0, 250)}`);
+    const verdict: LlmVerdict = {
+      result, score: total ? Math.round((heard / total) * 100) / 100 : 0, reasons,
+      count: heard, findings: missed.length ? [`Not heard: ${missed.slice(0, 30).join(", ")}`.slice(0, 300)] : [],
+    };
+    await decide(p, stored, verdict, "mms-fa-int8 recitation worker (Hetzner)", JSON.stringify(data), [], job.promptSha256, job.optionSha256);
+    await dropFromQueue(id);
+    return { status: result };
+  }
+
   function uncertain(reason: string): LlmVerdict {
     return { result: "UNCERTAIN", score: 0, reasons: [reason] };
   }
@@ -342,7 +469,7 @@ export function createVerifier(deps: VerifierDeps) {
   }
 
   return {
-    saveEvent, publishEvent, getEvent, listEvents, options, submit, status,
+    saveEvent, publishEvent, getEvent, listEvents, options, submit, status, claimRecitation, finishRecitation,
     /** Waits until queued checks finish (tests, and serverless hosts that must not return early). */
     idle: () => queue,
   };

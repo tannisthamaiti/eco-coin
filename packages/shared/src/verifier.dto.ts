@@ -28,6 +28,13 @@ export const EventOptionSchema = z.object({
    * drive (only admins can write it), e.g. "count the eggplant plants".
    */
   description: z.string().min(10, 'Describe what a genuine submission shows (10+ characters)').max(1000),
+  /**
+   * How submissions for this option are checked. "llm": the vision model looks at
+   * the photos or video frames, at once. "recitation": the whole video's audio is
+   * checked against the Paani Baawni stanzas by the recitation worker on Hetzner,
+   * in the background (result within 24 hours).
+   */
+  check: z.enum(['llm', 'recitation']).default('llm'),
 });
 export type EventOption = z.infer<typeof EventOptionSchema>;
 

@@ -1,4 +1,4 @@
-import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 /**
  * Where the verifier keeps prompts, event options, submissions and verdicts.
@@ -17,6 +17,8 @@ export interface VerifierStore {
   putIfAbsent(key: string, body: string, contentType?: string): Promise<boolean>;
   put(key: string, body: string | Buffer, contentType?: string): Promise<void>;
   list(prefix: string): Promise<string[]>;
+  /** Removes a file; used only for queue markers, never for submissions or verdicts. */
+  delete?(key: string): Promise<void>;
 }
 
 /**
@@ -80,6 +82,10 @@ export class R2VerifierStore implements VerifierStore {
     } while (token);
     return keys.sort();
   }
+
+  async delete(key: string): Promise<void> {
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  }
 }
 
 /** Puts every key under a folder, so the verifier can share a bucket with other data. */
@@ -90,6 +96,7 @@ export class PrefixedStore implements VerifierStore {
   getBytes(key: string) { return this.inner.getBytes(this.k(key)); }
   putIfAbsent(key: string, body: string, contentType?: string) { return this.inner.putIfAbsent(this.k(key), body, contentType); }
   put(key: string, body: string | Buffer, contentType?: string) { return this.inner.put(this.k(key), body, contentType); }
+  async delete(key: string) { await this.inner.delete?.(this.k(key)); }
   async list(prefix: string) {
     return (await this.inner.list(this.k(prefix))).map((key) => key.slice(this.prefix.length));
   }
@@ -112,6 +119,7 @@ export class MemoryVerifierStore implements VerifierStore {
     return true;
   }
   async put(key: string, body: string | Buffer) { this.files.set(key, body); }
+  async delete(key: string) { this.files.delete(key); }
   async list(prefix: string) { return [...this.files.keys()].filter((k) => k.startsWith(prefix)).sort(); }
 }
 

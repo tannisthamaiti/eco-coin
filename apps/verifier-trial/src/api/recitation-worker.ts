@@ -1,11 +1,10 @@
 import crypto from "crypto";
 import { WorkerResultSchema } from "@repo/shared";
-import { claimForWorker, finishFromWorker } from "../../../api/src/modules/recitation/services/recitation.service.js";
-import { body, handler, query, send, type Req } from "../common.js";
-import { setupRecitation } from "../recitation.js";
+import { body, handler, query, send, setup, type Req } from "../common.js";
 
 /**
- * The Hetzner recitation checker's two calls. vercel.json maps the paths the
+ * The Hetzner recitation checker's two calls, for drive options whose check is
+ * "recitation": one video of the whole recital per submission. vercel.json maps the paths the
  * worker already uses onto this function, so the worker is unchanged:
  *
  *   POST /api/v1/recitations/worker/claim        -> ?action=claim        { success, data: job | null }
@@ -28,12 +27,12 @@ export default handler(["POST"], "public", async (req, res) => {
     return send(res, 503, { success: false, message: "The recitation checker is not set up on this server." });
   }
   if (!isWorker(req)) return send(res, 401, { success: false, message: "Not the recitation checker." });
-  setupRecitation();
+  const { verifier } = setup();
   const action = query(req, "action");
-  if (action === "claim") return send(res, 200, { success: true, data: await claimForWorker() });
+  if (action === "claim") return send(res, 200, { success: true, data: await verifier.claimRecitation() });
   if (action === "result") {
     const data = WorkerResultSchema.parse(await body(req));
-    return send(res, 200, { success: true, data: await finishFromWorker(query(req, "id"), data) });
+    return send(res, 200, { success: true, data: await verifier.finishRecitation(query(req, "id"), data) });
   }
   send(res, 400, { success: false, message: "Use action=claim or action=result." });
 });
