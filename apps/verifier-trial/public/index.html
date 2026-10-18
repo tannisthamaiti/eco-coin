@@ -46,6 +46,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .verdict.FAIL { border-color: var(--fail); background: var(--fail-soft); }
 .verdict.UNCERTAIN { border-color: var(--unc); background: var(--unc-soft); }
 .pill { font: 600 13px var(--mono); }
+.tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.tabs button { background: transparent; color: var(--accent); }
+.tabs button[aria-selected="true"] { background: var(--accent); color: #fff; }
+.off-tab { display: none !important; }
 .rec-list { display: flex; flex-direction: column; gap: 12px; padding-left: 20px; margin: 0; }
 .rec-list li { border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 10px 12px; }
 .rec-lines { white-space: pre-line; margin: 6px 0; }
@@ -86,9 +90,13 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
   <div id="app" hidden style="display:flex;flex-direction:column;gap:18px">
   <div class="userbar"><span>Logged in as <b id="who"></b><span class="role" id="who-role"></span></span>
     <button class="ghost" id="logout" type="button">Log out</button></div>
+  <div class="tabs" role="tablist" aria-label="Activity">
+    <button type="button" role="tab" id="tab-tree" aria-selected="true">Tree drives</button>
+    <button type="button" role="tab" id="tab-paani" aria-selected="false">Paani Baawni recitation</button>
+  </div>
 
   <div class="grid">
-    <section class="panel" aria-labelledby="org-h" id="org-panel" hidden>
+    <section class="panel" aria-labelledby="org-h" id="org-panel" data-tab="tree" hidden>
       <h2 id="org-h">1 · Organiser: event and drive options</h2>
       <div class="row">
         <label for="org-event">Event id (type a new one, or pick a previous one)<input id="org-event" value="trial-event-1" list="event-list" autocomplete="off"><datalist id="event-list"></datalist></label>
@@ -109,7 +117,7 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
       <p class="status" id="org-status" role="status"></p>
     </section>
 
-    <section class="panel" aria-labelledby="sub-h">
+    <section class="panel" aria-labelledby="sub-h" data-tab="tree">
       <h2 id="sub-h">2 · Participant: submit</h2>
       <div class="row">
         <label for="sub-event">Drive event<select id="sub-event"><option value="">Loading events...</option></select></label>
@@ -135,7 +143,7 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
       <div id="result"></div>
     </section>
 
-    <section class="panel" aria-labelledby="rec-h">
+    <section class="panel" aria-labelledby="rec-h" data-tab="paani">
       <h2 id="rec-h">Paani Baawni recitation</h2>
       <p class="muted">You get 8 stanzas in a random order. Record yourself reciting each one (up to 25 s each, music is fine), then send them all. The check runs in the background; the result comes within 24 hours.</p>
       <div class="actions"><button id="rec-start" type="button">Start or continue my recitation</button></div>
@@ -146,7 +154,7 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
       <div id="rec-mine" class="muted">None yet.</div>
     </section>
 
-    <section class="panel" aria-labelledby="recq-h" id="rec-officer" hidden>
+    <section class="panel" aria-labelledby="recq-h" id="rec-officer" data-tab="paani" hidden>
       <h2 id="recq-h">Officer: recitations to decide</h2>
       <div class="actions"><button class="ghost" id="recq-load" type="button">Refresh</button></div>
       <p class="status" id="recq-status" role="status"></p>
@@ -154,7 +162,7 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
     </section>
   </div>
 
-  <section class="panel" aria-labelledby="hist-h">
+  <section class="panel" aria-labelledby="hist-h" data-tab="tree">
     <h2 id="hist-h">3 · Results in this browser</h2>
     <div class="table-box"><table>
       <thead><tr><th>Event</th><th>Option</th><th>Participation</th><th>#</th><th>Result</th><th>Score</th><th>Reasons</th></tr></thead>
@@ -199,7 +207,9 @@ function showApp(user) {
   $("login-view").hidden = true; $("app").hidden = false;
   drawHist();
   loadEvents();
-  recMine();
+  let tab = "tree";
+  try { tab = localStorage.getItem("vt-tab") || "tree"; } catch {}
+  showTab(tab === "paani" ? "paani" : "tree");
 }
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -550,6 +560,17 @@ async function recQueue() {
   } catch (e) { say($("recq-status"), e.message, true); }
 }
 $("recq-load").onclick = recQueue;
+
+// Two activities, one page: tree drives, and the Paani Baawni recitation.
+function showTab(name) {
+  document.querySelectorAll("[data-tab]").forEach((el) => el.classList.toggle("off-tab", el.dataset.tab !== name));
+  $("tab-tree").setAttribute("aria-selected", String(name === "tree"));
+  $("tab-paani").setAttribute("aria-selected", String(name === "paani"));
+  try { localStorage.setItem("vt-tab", name); } catch {}
+  if (name === "paani") { recMine(); if (me?.role === "admin") recQueue(); }
+}
+$("tab-tree").onclick = () => showTab("tree");
+$("tab-paani").onclick = () => showTab("paani");
 
 $("submit").onclick = async () => {
   const btn = $("submit");
