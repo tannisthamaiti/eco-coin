@@ -65,6 +65,24 @@ export const WorkerResultSchema = z.object({
   error: z.string().max(1000).optional(),
   /** Whole-recital jobs: whether the stanzas heard came in the piece's order. */
   inOrder: z.boolean().optional(),
+  /**
+   * Whole-recital jobs: where the singer looked (worker gaze.py), as a sign of reading the
+   * words. flag: looked away often enough that a person should watch. noFace: the face was
+   * too rarely visible to judge. error: the gaze check could not run.
+   */
+  gaze: z
+    .object({
+      facePct: z.number().optional(),
+      awayPct: z.number().optional(),
+      eyesClosedPct: z.number().optional(),
+      medianDownDeg: z.number().nullable().optional(),
+      stanzaGlancePct: z.number().optional(),
+      seconds: z.number().optional(),
+      noFace: z.boolean().optional(),
+      flag: z.boolean().optional(),
+      error: z.string().max(300).optional(),
+    })
+    .optional(),
 });
 export type WorkerResultDto = z.infer<typeof WorkerResultSchema>;
 

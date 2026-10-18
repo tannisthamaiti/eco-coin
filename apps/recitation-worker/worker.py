@@ -17,6 +17,10 @@ optionally only inside a nightly WINDOW, and never needs more than one model in 
 Modes:
   python worker.py                         run the queue loop (needs API_BASE and RECITATION_WORKER_SECRET)
   python worker.py selftest a.wav s06 ...  score local clips against stanza ids, no DB or R2
+  python worker.py selftest-full v.mp4     check one whole recital (lyrics, then gaze), no API
+
+Whole-recital jobs also get a gaze check (gaze.py) after the lyrics check: how much of
+the time the singer looked away from the camera, as a sign of reading the words.
 """
 import json
 import os
@@ -61,6 +65,7 @@ FULL_PASS_SHARE = float(ENV("FULL_PASS_SHARE", "0.7"))        # PASS: at least t
 FULL_FAIL_SHARE = float(ENV("FULL_FAIL_SHARE", "0.4"))        # FAIL: less than this share heard
 FULL_ORDER_SHARE = float(ENV("FULL_ORDER_SHARE", "0.8"))      # "in order": this share of heard stanzas in sequence
 FRAMES_PER_S = 50                                              # MMS emits one frame per 20 ms
+GAZE = ENV("GAZE", "1") == "1"                                 # whole-recital jobs: also check where the singer looks
 
 torch.set_num_threads(int(ENV("TORCH_THREADS", "1")))
 
@@ -286,14 +291,29 @@ def process_full(checker, job):
             path = os.path.join(tmp, "recital" + suffix)
             download(url, path)
             audio = decode_audio(path, MAX_FULL_SECONDS)
-        outcome, results, in_order = checker.check_full(audio)
-        body = {"outcome": outcome, "results": results, "inOrder": in_order}
+            outcome, results, in_order = checker.check_full(audio)
+            del audio
+            body = {"outcome": outcome, "results": results, "inOrder": in_order}
+            if GAZE and outcome != "failed":
+                body["gaze"] = gaze_of(path, results)
     except Exception as e:
         body = {"outcome": "retry", "results": [], "error": f"{type(e).__name__}: {str(e)[:300]}"}
     saved = api(f"/recitations/worker/{job['id']}/result", body)
     heard = sum(r["outcome"] == "pass" for r in body["results"])
     log(f"recital {job['id']}: {body['outcome']} -> {saved['status']} "
-        f"({heard}/{len(body['results'])} heard, in order {body.get('inOrder')}, {time.time() - t0:.0f}s)")
+        f"({heard}/{len(body['results'])} heard, in order {body.get('inOrder')}, "
+        f"gaze {body.get('gaze')}, {time.time() - t0:.0f}s)")
+
+
+def gaze_of(path, results):
+    """Gaze summary for a recital (see gaze.py). Runs after the lyrics check, so the two models
+    are never in memory at the same time. A gaze failure never costs the lyrics result."""
+    try:
+        import gaze
+        onsets = sorted(r["seconds"] for r in results if r["outcome"] == "pass" and "seconds" in r)
+        return gaze.check(path, onsets)
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
 
 
 def process(checker, job):
@@ -358,6 +378,7 @@ def selftest_full(path):
     outcome, results, in_order = checker.check_full(audio)
     heard = sum(r["outcome"] == "pass" for r in results)
     print(json.dumps({"outcome": outcome, "heard": heard, "total": len(results), "inOrder": in_order,
+                      "gaze": gaze_of(path, results) if GAZE else None,
                       "audio_s": round(len(audio) / SR, 1), "wall_s": round(time.time() - t0, 1),
                       "results": [{k: r[k] for k in ("stanza", "outcome", "score", "decoyMax", "seconds") if k in r} for r in results]},
                      ensure_ascii=False))

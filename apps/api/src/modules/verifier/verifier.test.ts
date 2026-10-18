@@ -286,6 +286,25 @@ describe("recitation options (checked by the Hetzner worker)", () => {
     expect(await v.claimRecitation()).toBeNull();
   });
 
+  test("a pass where the singer kept looking away goes to a person, never to FAIL", async () => {
+    const clock = { t: new Date("2026-10-18T10:00:00Z") };
+    const { v, env } = await recitationReady(clock);
+    await v.submit("user1", "tree_plantation", "v1", env(1));
+    await v.idle();
+    const gaze = { facePct: 95, awayPct: 48, stanzaGlancePct: 80, noFace: false, flag: true };
+    const first = await v.claimRecitation();
+    expect(await v.finishRecitation(first!.id, { outcome: "passed", results: results(25, 29), inOrder: true, gaze })).toEqual({ status: "UNCERTAIN" });
+    const s = await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1);
+    expect(s.verdict!.reasons).toContain("The singer looked away from the camera 48% of the time, including just before 80% of the stanzas.");
+    expect(s.verdict!.reasons.at(-1)).toMatch(/words were being read/);
+
+    await v.submit("user1", "tree_plantation", "v1", env(2));
+    await v.idle();
+    const second = await v.claimRecitation();
+    expect(await v.finishRecitation(second!.id, { outcome: "passed", results: results(25, 29), inOrder: true,
+      gaze: { facePct: 92, awayPct: 6, noFace: false, flag: false } })).toEqual({ status: "PASS" });
+  });
+
   test("a quiet worker loses the job, retries are counted, then a person decides", async () => {
     const clock = { t: new Date("2026-10-18T10:00:00Z") };
     const { v, env } = await recitationReady(clock);

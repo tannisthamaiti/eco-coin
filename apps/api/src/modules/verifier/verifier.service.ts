@@ -434,9 +434,21 @@ export function createVerifier(deps: VerifierDeps) {
     const heard = data.results.filter((r) => r.outcome === "pass").length;
     const total = data.results.length;
     const missed = data.results.filter((r) => r.outcome !== "pass").map((r) => r.stanza);
-    const result = data.outcome === "passed" ? "PASS" : data.outcome === "failed" ? "FAIL" : "UNCERTAIN";
+    let result: LlmVerdict["result"] = data.outcome === "passed" ? "PASS" : data.outcome === "failed" ? "FAIL" : "UNCERTAIN";
     const reasons = [`${heard} of ${total} stanzas were heard in the recording.`];
     if (data.inOrder !== undefined) reasons.push(data.inOrder ? "They came in the order of the piece." : "They did not come in the order of the piece.");
+    // Gaze is a hint, never a FAIL: looking away a lot only sends a PASS to a person.
+    const g = data.gaze;
+    if (g?.error) reasons.push(`The gaze check could not run: ${g.error.slice(0, 150)}`);
+    else if (g?.noFace) reasons.push(`The face was visible only ${g.facePct ?? 0}% of the time, too little to tell whether the words were read.`);
+    else if (g && g.awayPct !== undefined) {
+      const glance = g.stanzaGlancePct !== undefined ? `, including just before ${g.stanzaGlancePct}% of the stanzas` : "";
+      reasons.push(`The singer looked away from the camera ${g.awayPct}% of the time${glance}.`);
+      if (g.flag && result === "PASS") {
+        result = "UNCERTAIN";
+        reasons.push("That may mean the words were being read, so a person should watch the video.");
+      }
+    }
     if (data.error) reasons.push(`Checker note: ${data.error.slice(0, 250)}`);
     const verdict: LlmVerdict = {
       result, score: total ? Math.round((heard / total) * 100) / 100 : 0, reasons,

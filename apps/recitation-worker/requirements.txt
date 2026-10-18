@@ -5,3 +5,5 @@ torch==2.14.1
 torchaudio==2.11.0
 numpy
 uroman
+# gaze check (gaze.py); CPU only
+mediapipe==1.1.1
