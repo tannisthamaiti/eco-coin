@@ -177,6 +177,7 @@ function showApp(user) {
   $("login-view").hidden = true; $("app").hidden = false;
   drawHist();
   loadEvents();
+  pollPending();
 }
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -430,8 +431,10 @@ $("submit").onclick = async () => {
 function show(r, envelope) {
   if (r.status !== "checked") {
     $("result").innerHTML = optionChecks[envelope.meta.optionId] === "recitation"
-      ? `<p class="muted">The recitation is being checked on the server (usually a few minutes, at most 24 hours). Press Submit and check again later with the same details to see the result.</p>`
-      : `<p class="muted">Still checking. Submit the same details again in a moment to see the result.</p>`;
+      ? `<p class="muted">Sent. The recitation is checked on the server (usually a few minutes, at most 24 hours). The result appears in "Results" below by itself; you can close this page and come back later.</p>`
+      : `<p class="muted">Sent. The result appears in "Results" below as soon as it is ready.</p>`;
+    remember({ e: envelope.meta.eventId, v: envelope.meta.activityVersion, o: envelope.meta.optionId, p: envelope.meta.participationId,
+               s: envelope.meta.seqNum, r: "CHECKING", sc: null, why: "Being checked; this updates by itself." });
     return;
   }
   const v = r.verdict;
@@ -443,7 +446,7 @@ function show(r, envelope) {
   [...v.reasons, ...(v.findings ?? []).map((f) => `Found: ${f}`)].forEach((t) => { const li = document.createElement("li"); li.textContent = t; div.querySelector("ul").appendChild(li); });
   div.querySelector(".meta").textContent = `model ${v.model} · prompt ${v.promptSha256.slice(0, 12)} · option ${v.optionSha256.slice(0, 12)} · history used: ${v.historyKeys.length}`;
   $("result").appendChild(div);
-  remember({ e: envelope.meta.eventId, o: envelope.meta.optionId, p: envelope.meta.participationId, s: envelope.meta.seqNum, r: v.result, sc: v.score, why: (typeof v.count === "number" ? `Count ${v.count}. ` : "") + v.reasons.join(" ") });
+  remember({ e: envelope.meta.eventId, v: envelope.meta.activityVersion, o: envelope.meta.optionId, p: envelope.meta.participationId, s: envelope.meta.seqNum, r: v.result, sc: v.score, why: (typeof v.count === "number" ? `Count ${v.count}. ` : "") + v.reasons.join(" ") });
 }
 
 // ---------- results list (this browser only)
@@ -460,10 +463,28 @@ function drawHist() {
   $("hist").innerHTML = rows.length ? "" : `<tr><td colspan="7" class="muted">Nothing submitted yet. Results you submit appear here.</td></tr>`;
   for (const x of rows) {
     const tr = document.createElement("tr");
-    [x.e, x.o, x.p, x.s, x.r, x.sc.toFixed(2), x.why].forEach((v) => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
+    [x.e, x.o, x.p, x.s, x.r === "CHECKING" ? "Checking…" : x.r, typeof x.sc === "number" ? x.sc.toFixed(2) : "", x.why].forEach((v) => { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); });
     $("hist").appendChild(tr);
   }
 }
+
+// Decisions arrive asynchronously (recitations are checked on Hetzner): while the page is
+// open, ask for any result still pending, now and every minute.
+async function pollPending() {
+  if (!me) return;
+  for (const x of loadHist().filter((row) => row.r === "CHECKING" && row.v)) {
+    try {
+      const q = new URLSearchParams({ version: x.v, eventId: x.e, participationId: x.p, seqNum: String(x.s) });
+      const st = await api(`/api/status?${q}`);
+      if (st.status === "checked" && st.verdict) {
+        const v = st.verdict;
+        remember({ ...x, r: v.result, sc: v.score, why: (typeof v.count === "number" ? `Count ${v.count}. ` : "") + v.reasons.join(" ") });
+      }
+    } catch { /* try again next minute */ }
+  }
+}
+setInterval(pollPending, 60_000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollPending(); });
 
 $("sub-date").value = new Date().toISOString().slice(0, 10);
 setOptions(EXAMPLE);
