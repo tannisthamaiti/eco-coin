@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copies the recitation checker's shared secret from the Hetzner worker's env
-# file into the Vercel trial (Production and Preview), so the worker can claim
+# file into the Vercel trial (Production), so the worker can claim
 # jobs from /api/v1/recitations/worker/*. The value goes straight from ssh into
 # `vercel env add` and is never printed.
 #
@@ -18,14 +18,14 @@ if [ "${#VALUE}" -lt 32 ]; then
   exit 1
 fi
 
-for ENV in production preview; do
+for ENV in production; do  # Preview would stop at a "Git branch?" question; the live site only uses Production
   npx vercel env rm RECITATION_WORKER_SECRET "$ENV" --yes --scope "$SCOPE" >/dev/null 2>&1 || true
   printf %s "$VALUE" | npx vercel env add RECITATION_WORKER_SECRET "$ENV" --scope "$SCOPE" >/dev/null
 done
 unset VALUE
 
-if npx vercel env ls --scope "$SCOPE" 2>/dev/null | grep -q RECITATION_WORKER_SECRET; then
-  echo "RECITATION_WORKER_SECRET saved for Production and Preview (value not shown)."
+if npx vercel env ls production --scope "$SCOPE" 2>/dev/null | grep -q RECITATION_WORKER_SECRET; then
+  echo "RECITATION_WORKER_SECRET saved for Production (value not shown)."
 else
   echo "Could not confirm RECITATION_WORKER_SECRET in the Vercel env list." >&2
   exit 1
