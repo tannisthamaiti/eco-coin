@@ -11,7 +11,12 @@ import type { VerifierStore } from "./verifier.store.js";
  *           background at about 7 or more. Same threshold as the main app: 5.
  *   videos  the stored file's size and R2 ETag. The upload always uses the same
  *           part size, so the same file sent again gets the same fingerprint
- *           without anyone downloading it. A re-encoded copy is not caught.
+ *           without anyone downloading it. Tree drive videos are also covered
+ *           through their frames (photos above), which survive re-encoding.
+ *   sound   recitations: the Hetzner worker's audio fingerprint (audioprint.py),
+ *           32 bits per 50 ms. The same recording re-encoded, compressed or
+ *           trimmed lines up with at most about 13% of bits differing; separate
+ *           recordings do not line up at all. Kept as JSON, one file each.
  *
  * Every fingerprint is filed as an empty marker whose NAME says everything:
  *
@@ -30,7 +35,11 @@ const W = 9;
 const H = 8;
 
 export type Owner = { userId: string; eventId: string; participationId: string; seqNum: number };
-export type Match = Owner & { kind: "photo" | "video"; bits: number };
+export type Match = Owner & { kind: "photo" | "video" | "sound"; bits: number };
+
+export const SOUND_MAX_BER = 0.25;      // share of differing bits allowed along the overlap
+export const SOUND_MIN_OVERLAP = 200;   // 10 s of 50 ms frames
+const SOUND_MIN_VOTES = 5;
 
 /** dHash of a JPEG as 16 hex characters, or null when it cannot be decoded. Never throws. */
 export function photoHash(bytes: Buffer): string | null {
@@ -107,10 +116,82 @@ export async function recordAndMatch(store: VerifierStore, template: string, own
   return [...matches.values()];
 }
 
-/** One plain sentence for the verdict, or null when nothing matched. */
-export function describeMatches(matches: Match[], owner: Owner): string | null {
+/** The worker's base64 fingerprint as 32-bit words. */
+export function decodeSoundPrint(b64: string): Uint32Array {
+  const buf = Buffer.from(b64, "base64");
+  const words = new Uint32Array(Math.floor(buf.length / 4));
+  for (let i = 0; i < words.length; i++) words[i] = buf.readUInt32LE(i * 4);
+  return words;
+}
+
+function popcount32(x: number): number {
+  x -= (x >>> 1) & 0x55555555;
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+/**
+ * Lines two sound fingerprints up and returns the share of differing bits at the
+ * best offset, or null when no offset gives enough overlap. Candidate offsets come
+ * from words that occur exactly in both (votes), as in Haitsma-Kalker.
+ */
+export function soundMatch(a: Uint32Array, b: Uint32Array): { ber: number; offset: number; overlap: number } | null {
+  const where = new Map<number, number[]>();
+  b.forEach((v, j) => {
+    if (v === 0 || v === 0xffffffff) return;
+    const l = where.get(v) ?? [];
+    if (l.length < 20) l.push(j);
+    where.set(v, l);
+  });
+  const votes = new Map<number, number>();
+  a.forEach((v, i) => { for (const j of where.get(v) ?? []) votes.set(j - i, (votes.get(j - i) ?? 0) + 1); });
+  let best: { ber: number; offset: number; overlap: number } | null = null;
+  for (const [offset, n] of [...votes].sort((x, y) => y[1] - x[1]).slice(0, 5)) {
+    if (n < SOUND_MIN_VOTES) break;
+    const i0 = Math.max(0, -offset), i1 = Math.min(a.length, b.length - offset);
+    if (i1 - i0 < SOUND_MIN_OVERLAP) continue;
+    let diff = 0;
+    for (let i = i0; i < i1; i++) diff += popcount32((a[i]! ^ b[i + offset]!) >>> 0);
+    const ber = diff / (32 * (i1 - i0));
+    if (!best || ber < best.ber) best = { ber, offset, overlap: i1 - i0 };
+  }
+  return best;
+}
+
+/**
+ * Files a recitation's sound fingerprint and returns the earlier recitations it
+ * matches. Every other stored fingerprint is read, which is fine at trial scale.
+ */
+export async function recordAndMatchSound(store: VerifierStore, template: string, owner: Owner, b64: string): Promise<Match[]> {
+  const mine = decodeSoundPrint(b64);
+  const base = `fingerprints/${template}/sound/`;
+  const ownTail = `${owner.userId}/${owner.eventId}/${owner.participationId}/${owner.seqNum}.json`;
+  const matches: Match[] = [];
+  if (mine.length >= SOUND_MIN_OVERLAP) {
+    for (const key of await store.list(base)) {
+      const tail = key.slice(base.length);
+      const [userId, eventId, participationId, file] = tail.split("/");
+      if (tail === ownTail || !userId || !eventId || !participationId || !file) continue;
+      const theirs = JSON.parse((await store.getText(key)) ?? "null") as { print?: string } | null;
+      const m = theirs?.print ? soundMatch(mine, decodeSoundPrint(theirs.print)) : null;
+      if (m && m.ber <= SOUND_MAX_BER) {
+        matches.push({ kind: "sound", bits: Math.round(m.ber * 32), userId, eventId, participationId, seqNum: parseInt(file, 10) });
+      }
+    }
+  }
+  await store.put(`${base}${ownTail}`, JSON.stringify({ print: b64, frames: mine.length }));
+  return matches;
+}
+
+/**
+ * One plain sentence for the verdict, or null when nothing matched. fromVideo: the
+ * submission's photos are frames taken from its video.
+ */
+export function describeMatches(matches: Match[], owner: Owner, fromVideo = false): string | null {
   if (!matches.length) return null;
-  const what = matches.some((m) => m.kind === "video") ? "video" : "photo";
+  const kinds = new Set(matches.map((m) => m.kind));
+  const what = kinds.has("video") ? "The same video was" : kinds.has("sound") ? "The same recording (its sound matches) was"
+    : fromVideo ? "Frames of this video match a video" : "The same photo was";
   const own = matches.filter((m) => m.userId === owner.userId);
   const others = [...new Set(matches.filter((m) => m.userId !== owner.userId).map((m) => m.userId))];
   const parts: string[] = [];
@@ -119,5 +200,5 @@ export function describeMatches(matches: Match[], owner: Owner): string | null {
     parts.push(`your own submission ${first.seqNum} in ${first.eventId}${own.length > 1 ? ` and ${own.length - 1} more` : ""}`);
   }
   if (others.length) parts.push(`${others.length === 1 ? "another participant's submission" : `submissions from ${others.length} other participants`} (${others.slice(0, 3).join(", ")})`);
-  return `The same ${what} was already sent in ${parts.join(" and ")}, so a person should check it is new.`.slice(0, 300);
+  return `${what} already sent in ${parts.join(" and ")}, so a person should check it is new.`.slice(0, 300);
 }

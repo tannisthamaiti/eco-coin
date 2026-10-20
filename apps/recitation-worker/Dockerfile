@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
 # Face model for the gaze check (gaze.py), 3.7 MB.
 ADD https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task /app/face_landmarker.task
 
-COPY worker.py gaze.py stanzas.json ./
+COPY worker.py gaze.py audioprint.py stanzas.json ./
 
 # The model is NOT baked in: it is mounted read-only at /models (see README.md).
 ENV MODEL_PATH=/models/mms_fa_int8.pt \

@@ -66,6 +66,11 @@ export const WorkerResultSchema = z.object({
   /** Whole-recital jobs: whether the stanzas heard came in the piece's order. */
   inOrder: z.boolean().optional(),
   /**
+   * Whole-recital jobs: sound fingerprint (worker audioprint.py), base64 of 32-bit words,
+   * one per 50 ms, so the API can tell the same recording sent again. 15 min is ~96 KB.
+   */
+  audioPrint: z.string().max(200_000).regex(/^[A-Za-z0-9+/]*={0,2}$/).optional(),
+  /**
    * Whole-recital jobs: where the singer looked (worker gaze.py), as a sign of reading the
    * words. flag: looked away often enough that a person should watch. noFace: the face was
    * too rarely visible to judge. error: the gaze check could not run.

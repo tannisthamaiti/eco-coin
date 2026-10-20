@@ -20,7 +20,8 @@ Modes:
   python worker.py selftest-full v.mp4     check one whole recital (lyrics, then gaze), no API
 
 Whole-recital jobs also get a gaze check (gaze.py) after the lyrics check: how much of
-the time the singer looked away from the camera, as a sign of reading the words.
+the time the singer looked away from the camera, as a sign of reading the words. They also
+send a sound fingerprint (audioprint.py) so the API can tell the same recording sent again.
 """
 import json
 import os
@@ -292,8 +293,11 @@ def process_full(checker, job):
             download(url, path)
             audio = decode_audio(path, MAX_FULL_SECONDS)
             outcome, results, in_order = checker.check_full(audio)
+            print_b64 = audio_print_of(audio)
             del audio
             body = {"outcome": outcome, "results": results, "inOrder": in_order}
+            if print_b64:
+                body["audioPrint"] = print_b64
             if GAZE and outcome != "failed":
                 body["gaze"] = gaze_of(path, results)
     except Exception as e:
@@ -302,7 +306,19 @@ def process_full(checker, job):
     heard = sum(r["outcome"] == "pass" for r in body["results"])
     log(f"recital {job['id']}: {body['outcome']} -> {saved['status']} "
         f"({heard}/{len(body['results'])} heard, in order {body.get('inOrder')}, "
-        f"gaze {body.get('gaze')}, {time.time() - t0:.0f}s)")
+        f"gaze {body.get('gaze')}, sound print {len(body.get('audioPrint', '')) * 3 // 16} frames, "
+        f"{time.time() - t0:.0f}s)")
+
+
+def audio_print_of(audio):
+    """Sound fingerprint for "seen before?" on the API (see audioprint.py), or None.
+    A fingerprint failure never costs the lyrics result."""
+    try:
+        import audioprint
+        return audioprint.encode(audioprint.fingerprint(audio))
+    except Exception as e:
+        log(f"sound fingerprint failed: {type(e).__name__}: {str(e)[:200]}")
+        return None
 
 
 def gaze_of(path, results):
@@ -379,6 +395,7 @@ def selftest_full(path):
     heard = sum(r["outcome"] == "pass" for r in results)
     print(json.dumps({"outcome": outcome, "heard": heard, "total": len(results), "inOrder": in_order,
                       "gaze": gaze_of(path, results) if GAZE else None,
+                      "audioPrintFrames": len(audio_print_of(audio) or "") * 3 // 16,
                       "audio_s": round(len(audio) / SR, 1), "wall_s": round(time.time() - t0, 1),
                       "results": [{k: r[k] for k in ("stanza", "outcome", "score", "decoyMax", "seconds") if k in r} for r in results]},
                      ensure_ascii=False))

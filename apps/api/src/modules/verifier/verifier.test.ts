@@ -8,7 +8,7 @@ import { MemoryVerifierIndex, SupabaseRestVerifierIndex } from "./verifier.index
 import { createVerifier, type Judge, type JudgePart } from "./verifier.service.js";
 import { MemoryVerifierStore, PrefixedStore } from "./verifier.store.js";
 import jpeg from "jpeg-js";
-import { photoHash, PHOTO_MAX_BITS, videoPrint } from "./verifier.similarity.js";
+import { decodeSoundPrint, photoHash, PHOTO_MAX_BITS, SOUND_MAX_BER, soundMatch, videoPrint } from "./verifier.similarity.js";
 
 const CATALOG_DIR = path.resolve(process.cwd(), "verifier-catalog/tree_plantation/v1");
 const EVENT: SaveEventDto = JSON.parse(fs.readFileSync(path.join(CATALOG_DIR, "example-event.json"), "utf-8"));
@@ -471,5 +471,78 @@ describe("seen before? (similarity)", () => {
     expect(await run("user3", "own.mp4")).toEqual({ status: "PASS" });
     const s = await v.status("user2", "tree_plantation", "v1", "evt1", "part1", 1);
     expect(s.verdict!.reasons.at(-1)).toMatch(/^The same video was already sent in another participant's submission \(user1\)/);
+  });
+
+  // Sound fingerprints: 32-bit words, one per 50 ms (worker audioprint.py).
+  function words(n: number, seed: number): Uint32Array {
+    let x = seed >>> 0;
+    return Uint32Array.from({ length: n }, () => (x = (Math.imul(x, 1664525) + 1013904223) >>> 0));
+  }
+  /** A copy of a recording: trimmed by `trim` frames, with about `share` of its bits flipped. */
+  function copyOf(a: Uint32Array, trim: number, share: number, seed: number): Uint32Array {
+    const noise = words(a.length, seed);
+    return a.slice(trim).map((w, i) => {
+      let flip = 0;
+      for (let b = 0; b < 32; b++) if (((noise[i]! >>> b) & 1) && ((Math.imul(noise[i]!, b + 7) >>> 24) / 256 < share * 2)) flip |= 1 << b;
+      return (w ^ flip) >>> 0;
+    });
+  }
+  const b64 = (w: Uint32Array) => { const buf = Buffer.alloc(w.length * 4); w.forEach((v, i) => buf.writeUInt32LE(v, i * 4)); return buf.toString("base64"); };
+
+  test("sound fingerprints line up for a trimmed, re-encoded copy and not for another recording", () => {
+    const a = words(3000, 1);
+    const copy = copyOf(a, 147, 0.1, 9);
+    const m = soundMatch(copy, a)!;
+    expect(m.offset).toBe(147);
+    expect(m.ber).toBeLessThan(0.15);
+    expect(decodeSoundPrint(b64(a))).toEqual(a);
+    const other = soundMatch(words(3000, 2), a);
+    expect(other === null || other.ber > SOUND_MAX_BER).toBe(true);
+  });
+
+  test("the same recording re-encoded by someone else goes to a person", async () => {
+    const store = await seededStore();
+    const v = createVerifier({
+      store, judge: judgeReturning(PASS).judge,
+      videoKeyOf: (url) => url.slice("https://videos.example.org/".length),
+      clipUrl: async (key) => `https://signed.example.org/${key}`,
+      videoPrintOf: async (key) => videoPrint(1000, `"${key}"`), // every file different
+    });
+    const paani = { id: "paani", label: { en: "Paani Baawni recitation", hi: "" }, description: "Recite the whole piece.", check: "recitation" as const };
+    await v.saveEvent("tree_plantation", "v1", "evt1", { options: [paani] });
+    await v.publishEvent("tree_plantation", "v1", "evt1");
+    const results = Array.from({ length: 29 }, (_, i) => ({ stanza: `s${i}`, outcome: "pass" as const, detail: "x" }));
+    const run = async (user: string, audioPrint: string) => {
+      await v.submit(user, "tree_plantation", "v1", {
+        meta: { eventId: "evt1", activityVersion: "v1", participationId: "part1", seqNum: 1, optionId: "paani" },
+        data: { videoUrl: `https://videos.example.org/videos/${user}/r.mp4`, media: "one video" },
+      });
+      await v.idle();
+      const job = await v.claimRecitation();
+      return v.finishRecitation(job!.id, { outcome: "passed", results, inOrder: true, audioPrint });
+    };
+    const take = words(3000, 5);
+    expect(await run("user1", b64(take))).toEqual({ status: "PASS" });
+    expect(await run("user2", b64(copyOf(take, 40, 0.12, 3)))).toEqual({ status: "UNCERTAIN" });
+    expect(await run("user3", b64(words(3000, 6)))).toEqual({ status: "PASS" });
+    const s = await v.status("user2", "tree_plantation", "v1", "evt1", "part1", 1);
+    expect(s.verdict!.reasons.at(-1)).toMatch(/^The same recording \(its sound matches\) was already sent in another participant's submission \(user1\)/);
+  });
+
+  test("a tree drive video's frames are matched, and the reason says video", async () => {
+    const store = await seededStore();
+    const frame = picture(sapling);
+    const v = createVerifier({ store, judge: judgeReturning(PASS).judge, loadImage: async () => frame });
+    await v.saveEvent("tree_plantation", "v1", "evt1", EVENT);
+    await v.publishEvent("tree_plantation", "v1", "evt1");
+    for (const user of ["user1", "user2"]) {
+      await v.submit(user, "tree_plantation", "v1", envelope(1, "neem-tree-drive", {
+        photoUrls: ["https://p.example.org/f1.jpg"], videoUrl: `https://videos.example.org/videos/${user}/t.mp4`, media: "3 frames from a 30-second video",
+      }));
+      await v.idle();
+    }
+    const s = await v.status("user2", "tree_plantation", "v1", "evt1", "part1", 1);
+    expect(s.verdict!.result).toBe("UNCERTAIN");
+    expect(s.verdict!.reasons.at(-1)).toMatch(/^Frames of this video match a video already sent in another participant's submission \(user1\)/);
   });
 });

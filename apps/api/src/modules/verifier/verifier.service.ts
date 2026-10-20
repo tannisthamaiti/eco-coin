@@ -13,7 +13,7 @@ import { ApiError } from "../../utils/api-response.js";
 import { CatalogError, loadCatalog, sha256 } from "./verifier.catalog.js";
 import { NoopVerifierIndex, type IndexRow, type VerifierIndex } from "./verifier.index.js";
 import { fillTemplate, inputBuilderFor, summarise, type PastRecord } from "./verifier.inputs.js";
-import { describeMatches, photoHash, recordAndMatch } from "./verifier.similarity.js";
+import { describeMatches, photoHash, recordAndMatch, recordAndMatchSound } from "./verifier.similarity.js";
 import type { VerifierStore } from "./verifier.store.js";
 
 /**
@@ -329,7 +329,14 @@ export function createVerifier(deps: VerifierDeps) {
         if (h) prints.push(h);
       }
     }
-    const seenBefore = await seenBeforeOf(stored, prints.map((print) => ({ kind: "photo" as const, print })));
+    // A video's frames come in as photos; the file itself is matched exactly too.
+    const { videoUrl } = stored.envelope.data;
+    const videoKey = typeof videoUrl === "string" && deps.videoKeyOf ? deps.videoKeyOf(videoUrl, stored.userId) : null;
+    const videoPrint = similarity && videoKey && deps.videoPrintOf ? await deps.videoPrintOf(videoKey).catch(() => null) : null;
+    const seenBefore = await seenBeforeOf(stored, [
+      ...prints.map((print) => ({ kind: "photo" as const, print })),
+      ...(videoPrint ? [{ kind: "video" as const, print: videoPrint }] : []),
+    ]);
 
     try {
       let answer: LlmVerdict | null = null;
@@ -473,8 +480,18 @@ export function createVerifier(deps: VerifierDeps) {
       result, score: total ? Math.round((heard / total) * 100) / 100 : 0, reasons,
       count: heard, findings: missed.length ? [`Not heard: ${missed.slice(0, 30).join(", ")}`.slice(0, 300)] : [],
     };
+    // The worker's sound fingerprint catches the same recording re-encoded or trimmed;
+    // the exact-file match found when the job was queued comes first.
+    let soundNote: string | null = null;
+    if (similarity && data.audioPrint) {
+      const { meta } = stored.envelope;
+      const owner = { userId: stored.userId, eventId: meta.eventId, participationId: meta.participationId, seqNum: meta.seqNum };
+      soundNote = await recordAndMatchSound(store, stored.template, owner, data.audioPrint)
+        .then((m) => describeMatches(m, owner))
+        .catch((err) => { console.warn("[verifier] sound similarity failed:", (err as Error).message); return null; });
+    }
     const final = await decide(p, stored, verdict, "mms-fa-int8 recitation worker (Hetzner)", JSON.stringify(data), [],
-      job.promptSha256, job.optionSha256, job.seenBefore);
+      job.promptSha256, job.optionSha256, job.seenBefore ?? soundNote);
     await dropFromQueue(id);
     return { status: final.result };
   }
@@ -489,7 +506,7 @@ export function createVerifier(deps: VerifierDeps) {
     const { meta } = stored.envelope;
     const owner = { userId: stored.userId, eventId: meta.eventId, participationId: meta.participationId, seqNum: meta.seqNum };
     try {
-      return describeMatches(await recordAndMatch(store, stored.template, owner, prints), owner);
+      return describeMatches(await recordAndMatch(store, stored.template, owner, prints), owner, typeof stored.envelope.data.videoUrl === "string");
     } catch (err) {
       console.warn("[verifier] similarity check failed:", (err as Error).message);
       return null;
