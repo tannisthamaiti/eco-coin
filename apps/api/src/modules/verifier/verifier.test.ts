@@ -7,6 +7,8 @@ import { makeImageLoader } from "./verifier.images.js";
 import { MemoryVerifierIndex, SupabaseRestVerifierIndex } from "./verifier.index.js";
 import { createVerifier, type Judge, type JudgePart } from "./verifier.service.js";
 import { MemoryVerifierStore, PrefixedStore } from "./verifier.store.js";
+import jpeg from "jpeg-js";
+import { photoHash, PHOTO_MAX_BITS, videoPrint } from "./verifier.similarity.js";
 
 const CATALOG_DIR = path.resolve(process.cwd(), "verifier-catalog/tree_plantation/v1");
 const EVENT: SaveEventDto = JSON.parse(fs.readFileSync(path.join(CATALOG_DIR, "example-event.json"), "utf-8"));
@@ -377,5 +379,97 @@ describe("photos", () => {
     expect(await load("https://videos.escache.org/verifier-trial/photos/a.jpg")).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
     expect(await load("https://evil.example.com/x.jpg")).toBeNull();
     expect(await load("http://169.254.169.254/latest/meta-data")).toBeNull();
+  });
+});
+
+describe("seen before? (similarity)", () => {
+  /** A 160x120 JPEG drawn by f(x, y) -> grey level. */
+  function picture(f: (x: number, y: number) => number, quality = 85): Buffer {
+    const width = 160, height = 120, data = Buffer.alloc(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const g = Math.max(0, Math.min(255, Math.round(f(x, y)))), i = (y * width + x) * 4;
+      data[i] = g; data[i + 1] = g; data[i + 2] = g; data[i + 3] = 255;
+    }
+    return Buffer.from(jpeg.encode({ data, width, height }, quality).data);
+  }
+  const sapling = (x: number, y: number) => 120 + 80 * Math.sin(x / 13) * Math.cos(y / 17) + (x > 70 && x < 90 ? 60 : 0);
+  const yard = (x: number, y: number) => 128 + 100 * Math.cos(x / 7 + y / 23) - (y > 60 ? 40 : 0);
+  const bits = (a: string, b: string) => [...Buffer.from(a, "hex")].reduce((n, v, i) => n + [...(v ^ Buffer.from(b, "hex")[i]!).toString(2)].filter((c) => c === "1").length, 0);
+
+  test("the same picture saved again matches; a different one does not", () => {
+    const a = photoHash(picture(sapling, 90))!, again = photoHash(picture(sapling, 40))!, other = photoHash(picture(yard))!;
+    expect(a).toMatch(/^[0-9a-f]{16}$/);
+    expect(bits(a, again)).toBeLessThanOrEqual(PHOTO_MAX_BITS);
+    expect(bits(a, other)).toBeGreaterThan(PHOTO_MAX_BITS);
+    expect(photoHash(Buffer.from("not a jpeg"))).toBeNull();
+  });
+
+  async function treeReady(similarity?: boolean) {
+    const store = await seededStore();
+    const photos: Record<string, Buffer> = {
+      "https://p.example.org/a.jpg": picture(sapling, 90),
+      "https://p.example.org/a-resent.jpg": picture(sapling, 50),
+      "https://p.example.org/b.jpg": picture(yard),
+    };
+    const v = createVerifier({ store, judge: judgeReturning(PASS).judge, loadImage: async (u) => photos[u] ?? null, similarity });
+    await v.saveEvent("tree_plantation", "v1", "evt1", EVENT);
+    await v.publishEvent("tree_plantation", "v1", "evt1");
+    const send = async (user: string, seq: number, url: string) => {
+      await v.submit(user, "tree_plantation", "v1", envelope(seq, "neem-tree-drive", { photoUrls: [url] }));
+      await v.idle();
+      return (await v.status(user, "tree_plantation", "v1", "evt1", "part1", seq)).verdict!;
+    };
+    return { send };
+  }
+
+  test("a photo someone else already sent turns a PASS into UNCERTAIN, never FAIL", async () => {
+    const { send } = await treeReady();
+    expect((await send("user1", 1, "https://p.example.org/a.jpg")).result).toBe("PASS");
+    const copy = await send("user2", 1, "https://p.example.org/a-resent.jpg");
+    expect(copy.result).toBe("UNCERTAIN");
+    expect(copy.reasons.at(-1)).toBe("The same photo was already sent in another participant's submission (user1), so a person should check it is new.");
+    expect((await send("user2", 2, "https://p.example.org/b.jpg")).result).toBe("PASS");
+  });
+
+  test("a later round with the same photo as an earlier round is caught too", async () => {
+    const { send } = await treeReady();
+    await send("user1", 1, "https://p.example.org/a.jpg");
+    const again = await send("user1", 2, "https://p.example.org/a.jpg");
+    expect(again.result).toBe("UNCERTAIN");
+    expect(again.reasons.at(-1)).toMatch(/your own submission 1 in evt1/);
+  });
+
+  test("can be switched off", async () => {
+    const { send } = await treeReady(false);
+    await send("user1", 1, "https://p.example.org/a.jpg");
+    expect((await send("user2", 1, "https://p.example.org/a.jpg")).result).toBe("PASS");
+  });
+
+  test("the same recitation video sent by two people goes to a person", async () => {
+    const store = await seededStore();
+    const v = createVerifier({
+      store, judge: judgeReturning(PASS).judge,
+      videoKeyOf: (url) => url.slice("https://videos.example.org/".length),
+      clipUrl: async (key) => `https://signed.example.org/${key}`,
+      videoPrintOf: async (key) => videoPrint(1000, key.includes("same") ? "\"abc-2\"" : `"${key}"`),
+    });
+    const paani = { id: "paani", label: { en: "Paani Baawni recitation", hi: "" }, description: "Recite the whole piece.", check: "recitation" as const };
+    await v.saveEvent("tree_plantation", "v1", "evt1", { options: [paani] });
+    await v.publishEvent("tree_plantation", "v1", "evt1");
+    const results = Array.from({ length: 29 }, (_, i) => ({ stanza: `s${i}`, outcome: "pass" as const, detail: "x" }));
+    const run = async (user: string, file: string) => {
+      await v.submit(user, "tree_plantation", "v1", {
+        meta: { eventId: "evt1", activityVersion: "v1", participationId: "part1", seqNum: 1, optionId: "paani" },
+        data: { videoUrl: `https://videos.example.org/videos/${user}/${file}`, media: "one video" },
+      });
+      await v.idle();
+      const job = await v.claimRecitation();
+      return v.finishRecitation(job!.id, { outcome: "passed", results, inOrder: true });
+    };
+    expect(await run("user1", "same.mp4")).toEqual({ status: "PASS" });
+    expect(await run("user2", "same.mp4")).toEqual({ status: "UNCERTAIN" });
+    expect(await run("user3", "own.mp4")).toEqual({ status: "PASS" });
+    const s = await v.status("user2", "tree_plantation", "v1", "evt1", "part1", 1);
+    expect(s.verdict!.reasons.at(-1)).toMatch(/^The same video was already sent in another participant's submission \(user1\)/);
   });
 });

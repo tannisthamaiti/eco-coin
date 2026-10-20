@@ -13,6 +13,7 @@ import { ApiError } from "../../utils/api-response.js";
 import { CatalogError, loadCatalog, sha256 } from "./verifier.catalog.js";
 import { NoopVerifierIndex, type IndexRow, type VerifierIndex } from "./verifier.index.js";
 import { fillTemplate, inputBuilderFor, summarise, type PastRecord } from "./verifier.inputs.js";
+import { describeMatches, photoHash, recordAndMatch } from "./verifier.similarity.js";
 import type { VerifierStore } from "./verifier.store.js";
 
 /**
@@ -52,12 +53,21 @@ export interface VerifierDeps {
   clipUrl?: (key: string) => Promise<string>;
   /** How long a worker may hold a recitation job before another may take it. */
   claimTimeoutMs?: number;
+  /**
+   * "Seen before?" (verifier.similarity.ts): on unless set to false. A photo or
+   * video already sent in another submission turns a PASS into UNCERTAIN.
+   */
+  similarity?: boolean;
+  /** A stored video's fingerprint (videoPrint), or null when it cannot be read. */
+  videoPrintOf?: (key: string) => Promise<string | null>;
 }
 
 /** A recitation job as stored for the Hetzner worker. */
 type ExternalJob = {
   template: string; version: string; userId: string; eventId: string; participationId: string; seqNum: number;
   videoKey: string; promptSha256: string; optionSha256: string; queuedAt: string;
+  /** "Seen before?" sentence, found when the job was queued. */
+  seenBefore?: string | null;
 };
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -72,6 +82,7 @@ export function createVerifier(deps: VerifierDeps) {
   const maxAttempts = deps.maxAttempts ?? 3;
   const retryAfterMs = deps.retryAfterMs ?? 2 * 60 * 1000;
   const claimTimeoutMs = deps.claimTimeoutMs ?? 30 * 60 * 1000;
+  const similarity = deps.similarity ?? true;
 
   const inFlight = new Set<string>();
   let queue: Promise<unknown> = Promise.resolve();
@@ -308,12 +319,17 @@ export function createVerifier(deps: VerifierDeps) {
     const past = await history(p, seqNum, catalog.index.historyRounds ?? 3, meta);
     const inputs = build({ envelope: stored.envelope, option, history: past });
     const parts: JudgePart[] = [{ type: "text", text: fillTemplate(catalog.master, inputs.vars) }];
+    const prints: string[] = [];
     if (deps.loadImage) {
       for (const url of inputs.imageUrls) {
         const jpeg = await deps.loadImage(url).catch(() => null);
-        if (jpeg) parts.push({ type: "image", jpeg });
+        if (!jpeg) continue;
+        parts.push({ type: "image", jpeg });
+        const h = similarity ? photoHash(jpeg) : null;
+        if (h) prints.push(h);
       }
     }
+    const seenBefore = await seenBeforeOf(stored, prints.map((print) => ({ kind: "photo" as const, print })));
 
     try {
       let answer: LlmVerdict | null = null;
@@ -328,7 +344,7 @@ export function createVerifier(deps: VerifierDeps) {
         if (parsed.success) answer = parsed.data;
       }
       await decide(p, stored, answer ?? uncertain("The model's answer could not be read, so a person should look at this."),
-        model, raw, past.map((h) => h.key), catalog.promptSha256, optionSha256);
+        model, raw, past.map((h) => h.key), catalog.promptSha256, optionSha256, seenBefore);
     } catch (err) {
       // Provider down or timing out: count it and leave the submission for a
       // retry, then give up and hand it to a person.
@@ -337,7 +353,7 @@ export function createVerifier(deps: VerifierDeps) {
       await store.put(p.error, JSON.stringify({ attempts, lastError: (err as Error).message.slice(0, 300), at: now().toISOString() }));
       if (attempts >= maxAttempts) {
         await decide(p, stored, uncertain(`The checker could not reach the model after ${attempts} tries.`),
-          "none", "", [], catalog.promptSha256, optionSha256);
+          "none", "", [], catalog.promptSha256, optionSha256, seenBefore);
       }
     }
   }
@@ -362,10 +378,13 @@ export function createVerifier(deps: VerifierDeps) {
       return;
     }
     const id = jobIdOf(p.submission);
+    if (await store.getText(`${X}jobs/${id}.json`)) return; // already queued
+    const print = similarity && deps.videoPrintOf ? await deps.videoPrintOf(videoKey).catch(() => null) : null;
     const job: ExternalJob = {
       template: stored.template, version: stored.version, userId: stored.userId, eventId: meta.eventId,
       participationId: meta.participationId, seqNum: meta.seqNum, videoKey, promptSha256, optionSha256,
       queuedAt: now().toISOString(),
+      seenBefore: await seenBeforeOf(stored, print ? [{ kind: "video", print }] : []),
     };
     if (await store.putIfAbsent(`${X}jobs/${id}.json`, JSON.stringify(job))) {
       await store.put(`${X}queue/${compact(stored.submittedAt)}-${id}.json`, JSON.stringify({ id }));
@@ -406,7 +425,7 @@ export function createVerifier(deps: VerifierDeps) {
       if (live) continue;
       if (n >= maxAttempts) {
         await decide(ctx.p, ctx.stored, uncertain(`The recitation checker gave up after ${n} tries; a person should listen.`),
-          "none", "", [], ctx.job.promptSha256, ctx.job.optionSha256);
+          "none", "", [], ctx.job.promptSha256, ctx.job.optionSha256, ctx.job.seenBefore);
         await store.delete?.(qkey);
         continue;
       }
@@ -426,7 +445,7 @@ export function createVerifier(deps: VerifierDeps) {
       await store.putIfAbsent(`${X}released/${id}/${n}.json`, JSON.stringify({ error: data.error ?? null, at: now().toISOString() }));
       if (n < maxAttempts) return { status: "checking" };
       await decide(p, stored, uncertain(`The recitation checker could not read the video after ${n} tries: ${(data.error ?? "").slice(0, 200)}`),
-        "none", JSON.stringify(data), [], job.promptSha256, job.optionSha256);
+        "none", JSON.stringify(data), [], job.promptSha256, job.optionSha256, job.seenBefore);
       await dropFromQueue(id);
       return { status: "UNCERTAIN" };
     }
@@ -454,30 +473,47 @@ export function createVerifier(deps: VerifierDeps) {
       result, score: total ? Math.round((heard / total) * 100) / 100 : 0, reasons,
       count: heard, findings: missed.length ? [`Not heard: ${missed.slice(0, 30).join(", ")}`.slice(0, 300)] : [],
     };
-    await decide(p, stored, verdict, "mms-fa-int8 recitation worker (Hetzner)", JSON.stringify(data), [], job.promptSha256, job.optionSha256);
+    const final = await decide(p, stored, verdict, "mms-fa-int8 recitation worker (Hetzner)", JSON.stringify(data), [],
+      job.promptSha256, job.optionSha256, job.seenBefore);
     await dropFromQueue(id);
-    return { status: result };
+    return { status: final.result };
   }
 
   function uncertain(reason: string): LlmVerdict {
     return { result: "UNCERTAIN", score: 0, reasons: [reason] };
   }
 
+  /** Files this submission's fingerprints; a sentence when an earlier submission shares one. Never fails a check. */
+  async function seenBeforeOf(stored: Stored, prints: { kind: "photo" | "video"; print: string }[]): Promise<string | null> {
+    if (!similarity || !prints.length) return null;
+    const { meta } = stored.envelope;
+    const owner = { userId: stored.userId, eventId: meta.eventId, participationId: meta.participationId, seqNum: meta.seqNum };
+    try {
+      return describeMatches(await recordAndMatch(store, stored.template, owner, prints), owner);
+    } catch (err) {
+      console.warn("[verifier] similarity check failed:", (err as Error).message);
+      return null;
+    }
+  }
+
   async function decide(p: ReturnType<typeof paths>, stored: Stored, v: LlmVerdict, model: string, raw: string,
-    historyKeys: string[], promptSha256: string, optionSha256: string) {
+    historyKeys: string[], promptSha256: string, optionSha256: string, seenBefore?: string | null) {
+    // A match is never proof, so it never fails anyone: a PASS goes to a person instead.
+    if (seenBefore) v = { ...v, result: v.result === "PASS" ? "UNCERTAIN" : v.result, reasons: [...v.reasons.slice(0, 4), seenBefore] };
     const verdict: VerifierVerdict = {
       ...v, model, promptSha256, optionSha256, historyKeys,
       rawOutputSha256: raw ? sha256(raw) : "",
       checkedAt: now().toISOString(),
     };
     // putIfAbsent: a verdict, once written, is final.
-    if (!(await store.putIfAbsent(p.verdict, JSON.stringify(verdict)))) return;
+    if (!(await store.putIfAbsent(p.verdict, JSON.stringify(verdict)))) return verdict;
     const { meta } = stored.envelope;
     await indexBestEffort({
       key: p.submission, template: stored.template, version: stored.version, userId: stored.userId,
       participationId: meta.participationId, seqNum: meta.seqNum, eventId: meta.eventId, optionId: meta.optionId,
       status: v.result, score: v.score, submittedAt: stored.submittedAt, checkedAt: verdict.checkedAt, verdictKey: p.verdict,
     });
+    return verdict;
   }
 
   return {

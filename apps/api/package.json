@@ -52,6 +52,7 @@
     "drizzle-orm": "^0.45.2",
     "ethers": "^6.17.0",
     "express": "^5.2.1",
+    "jpeg-js": "0.4.4",
     "jsonwebtoken": "^9.0.2",
     "nodemailer": "^9.0.5",
     "postgres": "^3.4.9",

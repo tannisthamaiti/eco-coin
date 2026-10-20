@@ -3,7 +3,8 @@ import { cerebrasConfigured, cerebrasJson } from "../../api/src/modules/verifica
 import { makeImageLoader } from "../../api/src/modules/verifier/verifier.images.js";
 import { indexKind, verifierIndexFromEnv } from "../../api/src/modules/verifier/verifier.index.js";
 import { createVerifier, type Verifier } from "../../api/src/modules/verifier/verifier.service.js";
-import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { videoPrint } from "../../api/src/modules/verifier/verifier.similarity.js";
+import { GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { verifierPrefix, verifierR2FromEnv, verifierStoreFromEnv, type VerifierStore } from "../../api/src/modules/verifier/verifier.store.js";
 import { authConfigured, readSession, type Role, type Session } from "./auth.js";
@@ -17,6 +18,9 @@ import { authConfigured, readSession, type Role, type Session } from "./auth.js"
  * username, so history and duplicates are per person.
  */
 export const TEMPLATE = "tree_plantation";
+
+/** "Seen before?" photos and videos: on unless VERIFIER_SIMILARITY=off. */
+const similarityOn = () => (process.env.VERIFIER_SIMILARITY ?? "").toLowerCase() !== "off";
 
 export type Req = IncomingMessage & { body?: unknown; query?: Record<string, string | string[]> };
 export type Res = ServerResponse;
@@ -47,6 +51,13 @@ export function setup(): { verifier: Verifier; store: VerifierStore } {
             const r2 = verifierR2FromEnv()!;
             return getSignedUrl(r2.client, new GetObjectCommand({ Bucket: r2.bucket, Key: key }), { expiresIn: 6 * 3600 });
           },
+          similarity: similarityOn(),
+          // Size and ETag from R2, so a video is fingerprinted without downloading it.
+          videoPrintOf: async (key) => {
+            const r2 = verifierR2FromEnv()!;
+            const head = await r2.client.send(new HeadObjectCommand({ Bucket: r2.bucket, Key: key }));
+            return head.ETag && head.ContentLength ? videoPrint(head.ContentLength, head.ETag) : null;
+          },
         })
       : null;
   }
@@ -62,6 +73,7 @@ export function config() {
     llm: cerebrasConfigured(),
     index: indexKind(verifierIndexFromEnv()),
     login: authConfigured(),
+    similarity: similarityOn(),
     prefix: verifierPrefix(),
   };
 }
