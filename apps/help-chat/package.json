@@ -1,0 +1,24 @@
+{
+  "name": "help-chat",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Eco-coin Help Chat backend: routes a question to a helper, which answers with read-only tools and an LLM on Cerebras.",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "node scripts/build.mjs",
+    "start": "node dist/server.js",
+    "test": "tsx --test test/*.test.ts",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.7",
+    "hono": "^4.6.14"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "esbuild": "^0.24.0",
+    "tsx": "^4.23.12",
+    "typescript": "5.9.2"
+  }
+}
