@@ -22,10 +22,27 @@ const MAX_TOOL_ROUNDS = 3;
 
 const LANGS: Record<string, string> = { hi: "Hindi", en: "English", bn: "Bengali" };
 
+export const SIGN_IN_REPLY: Record<"account" | "status", { en: string; hi: string }> = {
+  account: {
+    en: "I can only see your balance and trees after you sign in. Tap **Sign in** at the top, then ask again. In the app, the **Wallet** screen shows them too.",
+    hi: "आपका बैलेंस और पेड़ मैं साइन इन के बाद ही देख सकता हूँ। ऊपर **Sign in** दबाएँ, फिर दोबारा पूछें। ऐप में **Wallet** स्क्रीन पर भी ये दिखते हैं।",
+  },
+  status: {
+    en: "I can only see your uploads after you sign in. Tap **Sign in** at the top, then ask again. In the app, open the **Activity** tab and tap your event to see each upload.",
+    hi: "आपके अपलोड मैं साइन इन के बाद ही देख सकता हूँ। ऊपर **Sign in** दबाएँ, फिर दोबारा पूछें। ऐप में **Activity** टैब खोलकर अपने इवेंट पर टैप करें, वहाँ हर अपलोड दिखेगा।",
+  },
+};
+
 export async function chat(input: ChatInput, llm: Llm = cerebras): Promise<ChatOutput> {
   const history = input.messages.slice(-10).map((m) => ({ role: m.role, content: String(m.content).slice(0, 2000) }));
   const question = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
   const { helper } = await route(question, input.screen, llm);
+  // Signed out, account and status have nothing true to say about this person:
+  // a fixed reply, so no model can invent a balance or an upload's state.
+  if (!input.token && (helper === "account" || helper === "status")) {
+    const hi = input.lang === "hi" || (!input.lang && /[ऀ-ॿ]/.test(question));
+    return finish(SIGN_IN_REPLY[helper][hi ? "hi" : "en"], helper, [], []);
+  }
   const setup = HELPER_SETUP[helper];
   const tools = setup.tools.map((n) => TOOLS[n]!.spec);
   const lang = input.lang && LANGS[input.lang] ? `\nReply in ${LANGS[input.lang]}.` : "\nReply in the language the person writes in.";

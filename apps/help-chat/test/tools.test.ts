@@ -181,3 +181,35 @@ test("HTTP: CORS only for allowed origins, 429 over the limit, 400 on bad input"
   });
   assert.equal(bad.status, 400);
 });
+
+test("signed out: status and account never reach the LLM or state a status, in English or Hindi", async () => {
+  // Routing is by keyword, so the only LLM call would be the answer itself.
+  let called = 0;
+  const llm: Llm = async () => { called++; return { content: "Your photo is PENDING." }; };
+  const cases: [string, string | undefined, "status" | "account", RegExp][] = [
+    ["Why is my photo still waiting?", undefined, "status", /sign in/i],
+    ["मेरी फोटो अभी तक क्यों रुकी है?", undefined, "status", /साइन इन/],
+    ["Why is my photo still waiting?", "hi", "status", /साइन इन/],
+    ["what is my balance", undefined, "account", /sign in/i],
+    ["मेरा बैलेंस कितना है", undefined, "account", /साइन इन/],
+  ];
+  for (const [q, lang, helper, signIn] of cases) {
+    const out = await chat({ messages: [{ role: "user", content: q }], lang }, llm);
+    assert.equal(out.helper, helper, q);
+    assert.match(out.reply, signIn, q);
+    assert.doesNotMatch(out.reply, /pending|approved|rejected|पेंडिंग|मंज़ूर|रिजेक्ट|लंबित/i, q);
+    assert.deepEqual(out.tools_used, []);
+  }
+  assert.equal(called, 0);
+});
+
+test("signed in: status still goes to the LLM with the user's data", async () => {
+  mockFetch({ "/participations/my?": { success: true, data: [] } });
+  let n = 0;
+  const llm: Llm = async () => (++n === 1
+    ? { content: null, tool_calls: [{ id: "s", type: "function", function: { name: "my_submissions", arguments: "{}" } }] }
+    : { content: "You have no uploads yet." });
+  const out = await chat({ messages: [{ role: "user", content: "Why is my photo still waiting?" }], token: "t" }, llm);
+  assert.deepEqual(out.tools_used, ["my_submissions"]);
+  assert.equal(out.reply, "You have no uploads yet.");
+});
