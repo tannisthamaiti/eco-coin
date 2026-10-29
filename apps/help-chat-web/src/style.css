@@ -39,17 +39,10 @@ header { display: flex; justify-content: space-between; align-items: center; gap
 .logo::after { content: ""; position: absolute; inset: 9px 11px 7px; background: var(--bg); border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%; }
 h1 { font-size: 1.25rem; margin: 0; }
 .sub { margin: 0; color: var(--muted); font-size: 0.9rem; }
-.account { display: flex; gap: 8px; align-items: center; }
-.who { color: var(--muted); font-size: 0.9rem; }
 button { font: inherit; border: 0; border-radius: 10px; padding: 10px 16px; background: var(--brand); color: var(--brand-ink); cursor: pointer; }
 button.ghost { background: transparent; color: var(--brand); border: 1px solid var(--line); }
 button:disabled { opacity: 0.6; cursor: default; }
 input, select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
-.signin { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; display: grid; gap: 10px; }
-.signin label { display: grid; gap: 4px; font-size: 0.9rem; color: var(--muted); }
-.signin .row { display: flex; gap: 8px; flex-wrap: wrap; }
-.note { margin: 0; font-size: 0.9rem; color: var(--muted); }
-.msg { margin: 0; font-size: 0.9rem; color: var(--warn); min-height: 1.2em; }
 main { flex: 1; padding: 16px 0; display: flex; flex-direction: column; gap: 12px; }
 .empty p { color: var(--muted); margin: 0 0 8px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }

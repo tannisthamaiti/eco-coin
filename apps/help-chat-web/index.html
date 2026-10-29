@@ -16,24 +16,8 @@
             <p class="sub">Ask how to use the app, what you can earn, or where your uploads are.</p>
           </div>
         </div>
-        <div class="account">
-          <span id="who" class="who"></span>
-          <button id="signin-btn" class="ghost" type="button">Sign in</button>
-        </div>
       </header>
 
-      <form id="signin" class="signin" hidden>
-        <p class="note">Sign in with your Eco-coin phone number to ask about your own balance, trees and uploads. You stay signed in only while this page is open.</p>
-        <label>Phone number <input id="phone" inputmode="numeric" autocomplete="tel" maxlength="10" placeholder="10 digits" required /></label>
-        <label id="pw-row">Password <input id="password" type="password" autocomplete="current-password" /></label>
-        <label id="otp-row" hidden>Code sent by SMS <input id="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" /></label>
-        <div class="row">
-          <button type="submit">Sign in</button>
-          <button id="otp-btn" class="ghost" type="button">Send me a code instead</button>
-          <button id="signin-cancel" class="ghost" type="button">Cancel</button>
-        </div>
-        <p id="signin-msg" class="msg" role="status"></p>
-      </form>
 
       <main id="log" aria-live="polite">
         <div id="empty" class="empty">

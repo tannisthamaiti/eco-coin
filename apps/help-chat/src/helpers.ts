@@ -19,11 +19,11 @@ export const HELPER_SETUP: Record<Helper, { prompt: string; tools: string[] }> =
     tools: ["reward_rules", "event_rewards", "search_help"],
   },
   account: {
-    prompt: `${BASE}\nYou read this person's own wallet and trees. Use my_balance, my_transactions and my_trees as needed. If a tool says they are not signed in or the sign-in expired, ask them to sign in with the button at the top. If the service is not answering, say so kindly and suggest trying later.`,
+    prompt: `${BASE}\nYou read this person's own wallet and trees. Use my_balance, my_transactions and my_trees as needed. If a tool says they are not signed in or the sign-in expired, tell them the Wallet tab in the Eco-coin app shows this. If the service is not answering, say so kindly and suggest trying later.`,
     tools: ["my_balance", "my_transactions", "my_trees", "reward_rules"],
   },
   status: {
-    prompt: `${BASE}\nYou explain where this person's uploads are. Call my_submissions. PENDING means it is still being checked (photos are checked automatically and some by an officer, which can take time). Explain any check notes simply. If a tool says they are not signed in, do not guess their status: explain what each status means in general (search_help) and ask them to sign in to see theirs.`,
+    prompt: `${BASE}\nYou explain where this person's uploads are. Call my_submissions. PENDING means it is still being checked (photos are checked automatically and some by an officer, which can take time). Explain any check notes simply. If a tool says they are not signed in, do not guess their status: explain what each status means in general (search_help) and tell them Activity > their event > View my submissions in the Eco-coin app shows theirs.`,
     tools: ["my_submissions", "search_help"],
   },
   general: {

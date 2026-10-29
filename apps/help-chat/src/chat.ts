@@ -22,14 +22,16 @@ const MAX_TOOL_ROUNDS = 3;
 
 const LANGS: Record<string, string> = { hi: "Hindi", en: "English", bn: "Bengali" };
 
-export const SIGN_IN_REPLY: Record<"account" | "status", { en: string; hi: string }> = {
+// The help page has no sign-in, so it cannot see anyone's own account or
+// uploads: these say where in the Eco-coin app to look instead.
+export const IN_APP_REPLY: Record<"account" | "status", { en: string; hi: string }> = {
   account: {
-    en: "I can only see your balance and trees after you sign in. Tap **Sign in** at the top, then ask again. In the app, the **Wallet** screen shows them too.",
-    hi: "आपका बैलेंस और पेड़ मैं साइन इन के बाद ही देख सकता हूँ। ऊपर **Sign in** दबाएँ, फिर दोबारा पूछें। ऐप में **Wallet** स्क्रीन पर भी ये दिखते हैं।",
+    en: "I can't see your account from this help page. In the Eco-coin app, open the **Wallet** tab: the card shows your balance, **Transactions** lists what you received and sent, and **My trees** shows your trees. The **Benefits** screen shows what your trees give you.",
+    hi: "इस मदद पेज से मैं आपका खाता नहीं देख सकता। Eco-coin ऐप में **Wallet** टैब खोलें: कार्ड पर आपका बैलेंस है, **Transactions** में आपको मिला और भेजा पैसा है, और **My trees** में आपके पेड़ हैं। **Benefits** स्क्रीन पर दिखता है कि आपके पेड़ों से आपको क्या मिलता है।",
   },
   status: {
-    en: "I can only see your uploads after you sign in. Tap **Sign in** at the top, then ask again. In the app, open the **Activity** tab and tap your event to see each upload.",
-    hi: "आपके अपलोड मैं साइन इन के बाद ही देख सकता हूँ। ऊपर **Sign in** दबाएँ, फिर दोबारा पूछें। ऐप में **Activity** टैब खोलकर अपने इवेंट पर टैप करें, वहाँ हर अपलोड दिखेगा।",
+    en: "I can't see your uploads from this help page. In the Eco-coin app, open the **Activity** tab, tap your event, then **View my submissions** to see each upload and whether it is still being checked.",
+    hi: "इस मदद पेज से मैं आपके अपलोड नहीं देख सकता। Eco-coin ऐप में **Activity** टैब खोलें, अपने इवेंट पर टैप करें, फिर **View my submissions** दबाएँ। वहाँ हर अपलोड और उसकी जाँच की स्थिति दिखेगी।",
   },
 };
 
@@ -37,11 +39,11 @@ export async function chat(input: ChatInput, llm: Llm = cerebras): Promise<ChatO
   const history = input.messages.slice(-10).map((m) => ({ role: m.role, content: String(m.content).slice(0, 2000) }));
   const question = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
   const { helper } = await route(question, input.screen, llm);
-  // Signed out, account and status have nothing true to say about this person:
-  // a fixed reply, so no model can invent a balance or an upload's state.
+  // Without a token, account and status have nothing true to say about this
+  // person: a fixed reply, so no model can invent a balance or an upload's state.
   if (!input.token && (helper === "account" || helper === "status")) {
     const hi = input.lang === "hi" || (!input.lang && /[ऀ-ॿ]/.test(question));
-    return finish(SIGN_IN_REPLY[helper][hi ? "hi" : "en"], helper, [], []);
+    return finish(IN_APP_REPLY[helper][hi ? "hi" : "en"], helper, [], []);
   }
   const setup = HELPER_SETUP[helper];
   const tools = setup.tools.map((n) => TOOLS[n]!.spec);

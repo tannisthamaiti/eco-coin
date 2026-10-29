@@ -187,16 +187,17 @@ test("signed out: status and account never reach the LLM or state a status, in E
   let called = 0;
   const llm: Llm = async () => { called++; return { content: "Your photo is PENDING." }; };
   const cases: [string, string | undefined, "status" | "account", RegExp][] = [
-    ["Why is my photo still waiting?", undefined, "status", /sign in/i],
-    ["मेरी फोटो अभी तक क्यों रुकी है?", undefined, "status", /साइन इन/],
-    ["Why is my photo still waiting?", "hi", "status", /साइन इन/],
-    ["what is my balance", undefined, "account", /sign in/i],
-    ["मेरा बैलेंस कितना है", undefined, "account", /साइन इन/],
+    ["Why is my photo still waiting?", undefined, "status", /View my submissions/],
+    ["मेरी फोटो अभी तक क्यों रुकी है?", undefined, "status", /अपलोड नहीं देख/],
+    ["Why is my photo still waiting?", "hi", "status", /अपलोड नहीं देख/],
+    ["what is my balance", undefined, "account", /Wallet/],
+    ["मेरा बैलेंस कितना है", undefined, "account", /खाता नहीं देख/],
   ];
-  for (const [q, lang, helper, signIn] of cases) {
+  for (const [q, lang, helper, inApp] of cases) {
     const out = await chat({ messages: [{ role: "user", content: q }], lang }, llm);
     assert.equal(out.helper, helper, q);
-    assert.match(out.reply, signIn, q);
+    assert.match(out.reply, inApp, q);
+    assert.doesNotMatch(out.reply, /sign in|साइन इन/i, q);
     assert.doesNotMatch(out.reply, /pending|approved|rejected|पेंडिंग|मंज़ूर|रिजेक्ट|लंबित/i, q);
     assert.deepEqual(out.tools_used, []);
   }
