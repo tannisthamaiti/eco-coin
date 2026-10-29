@@ -58,6 +58,17 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
 .login { max-width: 380px; }
 .userbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 10px 14px; font-size: 14px; }
 .role { font: 600 12px var(--mono); padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-left: 6px; }
+.tabs { display: flex; gap: 8px; }
+.tabs button[aria-selected="false"] { background: transparent; color: var(--accent); }
+.chat-log { display: flex; flex-direction: column; gap: 10px; min-height: 160px; max-height: 60vh; overflow-y: auto; }
+.bubble { max-width: 85%; border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; font-size: 14px; background: var(--bg); }
+.bubble.me { align-self: flex-end; background: var(--accent-soft); border-color: transparent; }
+.bubble.err { color: var(--fail); }
+.bubble p { margin: 0 0 6px; } .bubble p:last-child { margin: 0; }
+.bubble ol, .bubble ul { margin: 0 0 6px; padding-left: 20px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.ask select { width: auto; }
 </style>
 </head>
 <body>
@@ -80,8 +91,27 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
 
   <div id="app" hidden style="display:flex;flex-direction:column;gap:18px">
   <div class="userbar"><span>Logged in as <b id="who"></b><span class="role" id="who-role"></span></span>
+    <span class="tabs" role="tablist"><button id="tab-verify" role="tab" aria-selected="true" aria-controls="verify-view" type="button">Verifier</button><button id="tab-help" role="tab" aria-selected="false" aria-controls="help-view" type="button">Help</button></span>
     <button class="ghost" id="logout" type="button">Log out</button></div>
 
+  <section class="panel" id="help-view" role="tabpanel" aria-labelledby="help-h" hidden>
+    <h2 id="help-h">Eco-coin Help</h2>
+    <p class="muted">Ask how to use the app, what you can earn, or where your uploads are. Help can only read and explain. It cannot approve uploads or send coins.</p>
+    <div class="chat-log" id="help-log" aria-live="polite">
+      <div id="help-empty" class="chips">
+        <button class="ghost" type="button">How do I upload my tree photo?</button>
+        <button class="ghost" type="button">How many coins can I get?</button>
+        <button class="ghost" type="button">Why is my photo still waiting?</button>
+      </div>
+    </div>
+    <form class="ask" id="help-form">
+      <select id="help-lang" aria-label="Reply language"><option value="">Auto</option><option value="en">English</option><option value="hi">हिन्दी</option></select>
+      <input id="help-q" placeholder="Type your question…" autocomplete="off" maxlength="1000" required aria-label="Your question">
+      <button id="help-send" type="submit">Ask</button>
+    </form>
+  </section>
+
+  <div id="verify-view" role="tabpanel" aria-labelledby="tab-verify" style="display:flex;flex-direction:column;gap:18px">
   <div class="grid">
     <section class="panel" aria-labelledby="org-h" id="org-panel" hidden>
       <h2 id="org-h">1 · Organiser: event and drive options</h2>
@@ -140,6 +170,7 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
       <tbody id="hist"><tr><td colspan="7" class="muted">Nothing submitted yet. Results you submit appear here.</td></tr></tbody>
     </table></div>
   </section>
+  </div>
   </div>
 </div>
 
@@ -485,6 +516,68 @@ async function pollPending() {
 }
 setInterval(pollPending, 60_000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollPending(); });
+
+// ---------- help chat (the Help Chat backend on Hetzner, proxied by a vercel.json rewrite)
+function showTab(help) {
+  $("help-view").hidden = !help; $("verify-view").hidden = help;
+  $("tab-help").setAttribute("aria-selected", String(help)); $("tab-verify").setAttribute("aria-selected", String(!help));
+  if (help) $("help-q").focus();
+}
+$("tab-verify").onclick = () => showTab(false);
+$("tab-help").onclick = () => showTab(true);
+const HELPER_NAMES = { guide: "App guide", rewards: "Rewards", account: "Your account", status: "Upload status", general: "General" };
+const helpHistory = [];
+/** Just enough markdown for short answers: bold, numbered and bullet lists, paragraphs. */
+function md(text) {
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  const out = []; let list = null;
+  const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    const ol = line.match(/^\d+[.)]\s+(.*)$/), ul = line.match(/^[-*•]\s+(.*)$/);
+    if (ol || ul) {
+      const kind = ol ? "ol" : "ul";
+      if (list !== kind) { close(); out.push(`<${kind}>`); list = kind; }
+      out.push(`<li>${inline((ol || ul)[1])}</li>`);
+    } else { close(); if (line) out.push(`<p>${inline(line.replace(/^#+\s*/, ""))}</p>`); }
+  }
+  close();
+  return out.join("");
+}
+function bubble(cls, html) {
+  $("help-empty")?.remove();
+  const d = document.createElement("div");
+  d.className = `bubble ${cls}`; d.innerHTML = html;
+  $("help-log").appendChild(d); d.scrollIntoView({ behavior: "smooth", block: "end" });
+  return d;
+}
+async function askHelp(text) {
+  helpHistory.push({ role: "user", content: text });
+  bubble("me", esc(text));
+  const wait = bubble("", "Thinking…");
+  $("help-send").disabled = true;
+  try {
+    const res = await fetch("/api/help/chat", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: helpHistory.slice(-10), lang: $("help-lang").value || undefined }), signal: AbortSignal.timeout(90_000) });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(r.error || "Help is not answering right now. Please try again in a minute.");
+    helpHistory.push({ role: "assistant", content: r.reply });
+    const tags = [`Answered by: ${HELPER_NAMES[r.helper] || r.helper}`, ...(r.link ? [`In the app: ${r.link.label}`] : [])];
+    wait.innerHTML = md(r.reply) + `<p class="meta">${tags.map(esc).join(" · ")}</p>`;
+  } catch (e) {
+    helpHistory.pop();
+    wait.className = "bubble err";
+    wait.textContent = e.name !== "TimeoutError" && e.name !== "TypeError" ? e.message : "Help is not answering right now. Please try again in a minute.";
+  } finally { $("help-send").disabled = false; $("help-q").focus(); }
+}
+$("help-form").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("help-q").value.trim();
+  if (!text || $("help-send").disabled) return;
+  $("help-q").value = "";
+  askHelp(text);
+};
+document.querySelectorAll("#help-empty button").forEach((b) => (b.onclick = () => askHelp(b.textContent)));
 
 $("sub-date").value = new Date().toISOString().slice(0, 10);
 setOptions(EXAMPLE);

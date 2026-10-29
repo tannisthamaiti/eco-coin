@@ -33,6 +33,9 @@ fs.writeFileSync(
     functions: { "api/*.js": { maxDuration: 60 } },
     // The Hetzner recitation checker calls the API paths it was written for.
     rewrites: [
+      // The Help tab talks to the Help Chat backend on Hetzner through this
+      // origin, so the backend needs no CORS entry for this app.
+      { source: "/api/help/chat", destination: "https://upload.escache.org/ecocoin/help/api/help/chat" },
       { source: "/api/v1/recitations/worker/claim", destination: "/api/recitation-worker?action=claim" },
       { source: "/api/v1/recitations/worker/:id/result", destination: "/api/recitation-worker?action=result&id=:id" },
     ],
