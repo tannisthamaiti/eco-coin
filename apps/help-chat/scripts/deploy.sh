@@ -34,11 +34,13 @@ PORT=3010
 CEREBRAS_ENV_FILE=$HOME/geomec-model/.env
 CEREBRAS_MODEL=gpt-oss-120b
 ECOCOIN_API_BASE=https://upload.escache.org/ecocoin/api/v1
-ALLOWED_ORIGINS=https://eco-coin-help.vercel.app
 RATE_LIMIT_PER_HOUR=30
 ENV
   chmod 600 .env
 fi
+# The standalone chat page (eco-coin-help.vercel.app) is gone; the verifier app
+# asks through a same-origin proxy and needs no CORS entry.
+sed -i '/^ALLOWED_ORIGINS=https:\/\/eco-coin-help\.vercel\.app$/d' .env
 if pm2 describe ecocoin-help >/dev/null 2>&1; then
   pm2 restart ecocoin-help --update-env >/dev/null
 else

@@ -35,7 +35,7 @@ export const config = {
   cerebrasBase: env("CEREBRAS_BASE_URL", "https://api.cerebras.ai/v1"),
   model: env("CEREBRAS_MODEL", "gpt-oss-120b"),
   ecocoinApi: env("ECOCOIN_API_BASE", "https://upload.escache.org/ecocoin/api/v1").replace(/\/$/, ""),
-  allowedOrigins: env("ALLOWED_ORIGINS", "https://eco-coin-help.vercel.app")
+  allowedOrigins: env("ALLOWED_ORIGINS", "")
     .split(",").map((s) => s.trim()).filter(Boolean),
   ratePerHour: Number(env("RATE_LIMIT_PER_HOUR", "30")),
   helpDir: env("HELP_DIR", path.join(here, "help")),
