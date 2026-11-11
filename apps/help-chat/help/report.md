@@ -7,7 +7,7 @@ keywords: report, reports, help chat report, generate report, make report, downl
 
 ## Make the report
 1. Log in to the Verifier Trial web app as an admin.
-2. Scroll down below **3 · Results in this browser** to the **Help chat report** panel.
+2. The **Help chat report** panel is at the top of the dashboard, just under "Logged in as" and above "1 · Organiser".
 3. Choose **From** and **To** dates. They start at the last 7 days (Indian time); at most 92 days.
 4. Tap **Generate report**. The written summary takes a few seconds.
 5. Switch between **English** and **हिन्दी** to read the summary in either language.
