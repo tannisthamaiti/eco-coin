@@ -75,6 +75,7 @@ export function config() {
     login: authConfigured(),
     similarity: similarityOn(),
     prefix: verifierPrefix(),
+    helpReport: Boolean(process.env.HELP_REPORT_SECRET),
   };
 }
 

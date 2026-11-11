@@ -79,6 +79,14 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
 .bubble p { margin: 0 0 6px; } .bubble p:last-child { margin: 0; }
 .bubble ol, .bubble ul { margin: 0 0 6px; padding-left: 20px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Help chat report (admins) */
+.rep-figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.rep-figs table td:last-child, .rep-figs table th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.bar { height: 8px; border-radius: 4px; background: var(--accent); min-width: 2px; }
+.lang-tabs { display: flex; gap: 8px; }
+.lang-tabs button[aria-selected="false"] { background: transparent; color: var(--accent); }
+.rep-summary { border: 1px solid var(--rule); border-radius: 8px; padding: 12px 14px; background: var(--bg); }
+.rep-summary p { margin: 0 0 8px; } .rep-summary ul { margin: 0 0 8px; padding-left: 20px; }
 .ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .ask select { width: auto; }
 </style>
@@ -181,6 +189,21 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
       <tbody id="hist"><tr><td colspan="7" class="muted">Nothing submitted yet. Results you submit appear here.</td></tr></tbody>
     </table></div>
   </section>
+
+  <section class="panel" aria-labelledby="rep-h" id="rep-panel" hidden>
+    <h2 id="rep-h">Help chat report</h2>
+    <p class="muted">What people asked the Help chat, with a short written summary in English and Hindi. Admins only.</p>
+    <div class="row">
+      <label for="rep-from">From<input id="rep-from" type="date"></label>
+      <label for="rep-to">To<input id="rep-to" type="date"></label>
+    </div>
+    <div class="actions">
+      <button id="rep-go" type="button">Generate report</button>
+      <button class="ghost" id="rep-dl" type="button" hidden>Download (.md)</button>
+    </div>
+    <p class="status" id="rep-status" role="status"></p>
+    <div id="rep-out" style="display:flex;flex-direction:column;gap:14px"></div>
+  </section>
   </div>
 </div>
 
@@ -215,6 +238,7 @@ function showApp(user) {
   me = user;
   $("who").textContent = user.username; $("who-role").textContent = user.role;
   $("org-panel").hidden = user.role !== "admin";
+  $("rep-panel").hidden = user.role !== "admin";
   $("login-view").hidden = true; $("app").hidden = false;
   drawHist();
   loadEvents();
@@ -589,6 +613,97 @@ $("help-form").onsubmit = (e) => {
   askHelp(text);
 };
 document.querySelectorAll("#help-empty button").forEach((b) => (b.onclick = () => askHelp(b.textContent)));
+
+// ---------- help chat report (admins; /api/help-report holds the backend's secret)
+const istToday = (offsetDays = 0) => new Date(Date.now() + 330 * 60_000 + offsetDays * 86_400_000).toISOString().slice(0, 10);
+$("rep-from").value = istToday(-6);
+$("rep-to").value = istToday();
+const LANG_NAMES = { en: "English", hi: "हिन्दी (Hindi)", bn: "বাংলা (Bengali)" };
+const OUTCOME_NAMES = { answered: "Answered", in_app: "Pointed to the app (own account or uploads)", no_answer: "Could not answer", fallback: "Could not answer (assistant busy)" };
+let lastReport = null;
+let repLang = "en";
+
+function figTable(title, rows) {
+  const body = rows.length
+    ? rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join("")
+    : `<tr><td colspan="2" class="muted">None</td></tr>`;
+  return `<div class="table-box"><table><thead><tr><th>${esc(title)}</th><th>Questions</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+const sorted = (obj, names = {}) => Object.entries(obj || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => [names[k] || k, v]);
+
+function drawReport(r) {
+  const max = Math.max(1, ...r.per_day.map((d) => d.questions));
+  const days = r.per_day.map((d) => `<tr><td>${esc(d.day)}</td><td style="width:60%"><div class="bar" style="width:${(100 * d.questions) / max}%"></div></td><td>${d.questions}</td></tr>`).join("");
+  const top = r.top_questions.length
+    ? r.top_questions.map((t) => `<tr><td>${esc(t.question)}</td><td>${esc(HELPER_NAMES[t.helper] || t.helper)}</td><td>${t.count}</td></tr>`).join("")
+    : `<tr><td colspan="3" class="muted">None</td></tr>`;
+  const missed = r.not_answered.length
+    ? r.not_answered.map((t) => `<tr><td>${esc(new Date(t.at).toLocaleString())}</td><td>${esc(t.question)}</td><td>${esc(HELPER_NAMES[t.helper] || t.helper)}</td></tr>`).join("")
+    : `<tr><td colspan="3" class="muted">Everything got an answer.</td></tr>`;
+  const summary = r.summary
+    ? `<div class="lang-tabs" role="tablist"><button type="button" role="tab" id="rep-en" aria-selected="${repLang === "en"}">English</button><button type="button" role="tab" id="rep-hi" aria-selected="${repLang === "hi"}">हिन्दी</button></div>
+       <div class="rep-summary" role="tabpanel" lang="${repLang}">${md(r.summary[repLang])}</div>`
+    : `<p class="status err">${esc(r.summary_error || "No written summary this time.")}</p>`;
+  $("rep-out").innerHTML = `
+    <p><b>${r.total}</b> question${r.total === 1 ? "" : "s"} from ${esc(r.from)} to ${esc(r.to)} (Indian time).</p>
+    ${summary}
+    <div class="rep-figs">
+      ${figTable("Helper", sorted(r.per_helper, HELPER_NAMES))}
+      ${figTable("Language", sorted(r.per_language, LANG_NAMES))}
+      ${figTable("Result", sorted(r.per_outcome, OUTCOME_NAMES))}
+    </div>
+    <div class="table-box"><table><thead><tr><th>Day</th><th></th><th>Questions</th></tr></thead><tbody>${days}</tbody></table></div>
+    <h3 style="margin:0;font-size:1rem">Most asked</h3>
+    <div class="table-box"><table><thead><tr><th>Question</th><th>Helper</th><th>Times</th></tr></thead><tbody>${top}</tbody></table></div>
+    <h3 style="margin:0;font-size:1rem">Could not answer</h3>
+    <div class="table-box"><table><thead><tr><th>When</th><th>Question</th><th>Helper</th></tr></thead><tbody>${missed}</tbody></table></div>`;
+  if (r.summary) {
+    $("rep-en").onclick = () => { repLang = "en"; drawReport(r); };
+    $("rep-hi").onclick = () => { repLang = "hi"; drawReport(r); };
+  }
+}
+
+function reportMarkdown(r) {
+  const rows = (pairs) => pairs.map(([k, v]) => `| ${k} | ${v} |`).join("\n");
+  const cell = (t) => String(t).replace(/\|/g, "\\|").replace(/\n/g, " ");
+  return [
+    "# Eco-coin Help chat report", "",
+    `${r.from} to ${r.to} (Indian time) · ${r.total} questions`, "",
+    "## Summary (English)", "", r.summary ? r.summary.en : "_No written summary this time._", "",
+    "## सारांश (हिन्दी)", "", r.summary ? r.summary.hi : "_इस बार लिखित सारांश नहीं बन पाया।_", "",
+    "## Figures", "",
+    "| Helper | Questions |", "|---|---:|", rows(sorted(r.per_helper, HELPER_NAMES)), "",
+    "| Language | Questions |", "|---|---:|", rows(sorted(r.per_language, LANG_NAMES)), "",
+    "| Result | Questions |", "|---|---:|", rows(sorted(r.per_outcome, OUTCOME_NAMES)), "",
+    "| Day | Questions |", "|---|---:|", rows(r.per_day.map((d) => [d.day, d.questions])), "",
+    "## Most asked", "", "| Question | Helper | Times |", "|---|---|---:|",
+    ...r.top_questions.map((t) => `| ${cell(t.question)} | ${HELPER_NAMES[t.helper] || t.helper} | ${t.count} |`), "",
+    "## Could not answer", "",
+    ...(r.not_answered.length ? r.not_answered.map((t) => `- ${new Date(t.at).toLocaleString()}: ${cell(t.question)}`) : ["Everything got an answer."]), "",
+  ].join("\n");
+}
+
+$("rep-go").onclick = async () => {
+  const btn = $("rep-go");
+  btn.disabled = true; $("rep-dl").hidden = true;
+  say($("rep-status"), "Making the report. The written summary takes a few seconds...");
+  try {
+    lastReport = await api("/api/help-report", { method: "POST", body: JSON.stringify({ from: $("rep-from").value, to: $("rep-to").value }) });
+    drawReport(lastReport);
+    $("rep-dl").hidden = false;
+    say($("rep-status"), "");
+  } catch (e) { say($("rep-status"), e.message, true); }
+  finally { btn.disabled = false; }
+};
+$("rep-dl").onclick = () => {
+  if (!lastReport) return;
+  const blob = new Blob([reportMarkdown(lastReport)], { type: "text/markdown;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `help-chat-report-${lastReport.from}-to-${lastReport.to}.md`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
 
 $("sub-date").value = new Date().toISOString().slice(0, 10);
 setOptions(EXAMPLE);
