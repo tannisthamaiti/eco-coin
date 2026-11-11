@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { chat } from "../src/chat";
 import type { Llm } from "../src/llm";
 import { buildReport, dayOf, normalise, rangeOf } from "../src/report";
 import { createApp } from "../src/server";
@@ -119,6 +120,45 @@ test("HTTP report: needs the secret; 503 when not set up; 400 on bad dates", asy
   assert.equal((await off.request("/api/help/report", { method: "POST", body: "{}" })).status, 503);
   const short = createApp({ log, reportSecret: "too-short" });
   assert.equal((await short.request("/api/help/report", { method: "POST", headers: { "X-Report-Secret": "too-short" }, body: "{}" })).status, 401);
+});
+
+test("asking the chat for a report points to the admin panel, in the picker's language, without the LLM", async () => {
+  let calls = 0;
+  const llm: Llm = async () => { calls++; return { content: "x" }; };
+  const cases: [string, string | undefined, RegExp][] = [
+    ["generate a report", undefined, /Help chat report.*Generate report/s],
+    ["Can you make the help chat report?", "en", /Admins/],
+    ["रिपोर्ट बनाओ", undefined, /एडमिन.*Help chat report/s],
+    ["generate a report", "hi", /रिपोर्ट नहीं बना सकता/],
+    ["रिपोर्ट चाहिए", "en", /can't make reports/],
+  ];
+  for (const [q, lang, want] of cases) {
+    const out = await chat({ messages: [{ role: "user", content: q }], lang }, llm);
+    assert.match(out.reply, want, q);
+    assert.equal(out.helper, "general", q);
+  }
+  assert.equal(calls, 0);
+  // Reporting a problem is not a request for the report.
+  const other = await chat({ messages: [{ role: "user", content: "I want to report a fake upload" }] }, async () => { calls++; return { content: "Tell the organiser." }; });
+  assert.equal(other.reply, "Tell the organiser.");
+});
+
+test("the picker's language wins over earlier turns: fixed replies and the LLM's last instruction", async () => {
+  const hindiHistory = [
+    { role: "user" as const, content: "पेड़ कैसे लगाएँ?" },
+    { role: "assistant" as const, content: "गड्ढा खोदें।" },
+  ];
+  const fixed = await chat({ messages: [...hindiHistory, { role: "user", content: "मेरा बैलेंस कितना है" }], lang: "en" }, async () => ({ content: "x" }));
+  assert.match(fixed.reply, /^I can't see your account/);
+
+  let last = "";
+  const llm: Llm = async (req) => { last = String(req.messages[req.messages.length - 1]!.content); return { content: "Open the Activity tab." }; };
+  await chat({ messages: [...hindiHistory, { role: "user", content: "how do I upload a video?" }], lang: "en" }, llm);
+  assert.match(last, /in English only, even if earlier messages were in another language/);
+  await chat({ messages: [{ role: "user", content: "how do I upload a video?" }], lang: "hi" }, llm);
+  assert.match(last, /in Hindi only/);
+  await chat({ messages: [{ role: "user", content: "how do I upload a video?" }] }, llm);
+  assert.equal(last, "how do I upload a video?"); // Auto: no extra instruction
 });
 
 test("file log: one private file per month, read by range, old months pruned, torn lines skipped", () => {

@@ -38,6 +38,17 @@ export const IN_APP_REPLY: Record<"account" | "status", { en: string; hi: string
   },
 };
 
+// Asking the chat for "a report" means the admin Help chat report, which the
+// chat cannot make: say where it is, the same way every time.
+const REPORT_ASK = /\b(generate|make|create|download|produce|build|export)\s+(a\s+|the\s+|my\s+|this\s+)?(help\s*chat\s+)?reports?\b|\b(a|the|this|that|my|our|weekly|monthly|daily|chat)\s+reports?\b(?!\s+(a|an|the|this|that|it|him|her|them|someone|fake|abuse|problem|issue|bug)\b)|\breports\b|^\s*(help\s*chat\s+)?reports?\s*[?.!]*\s*$|रिपोर्ट/i;
+export const REPORT_REPLY = {
+  en: "I can't make reports in this chat. **Admins** can: in the Verifier Trial web app, scroll below **3 · Results in this browser** to **Help chat report**, choose the dates, and tap **Generate report**. It shows what people asked, with a summary in **English** and **हिन्दी**, and **Download (.md)** saves it. Participants and the mobile app cannot make reports.",
+  hi: "मैं इस चैट में रिपोर्ट नहीं बना सकता। यह काम **एडमिन** कर सकते हैं: Verifier Trial वेब ऐप में **3 · Results in this browser** के नीचे **Help chat report** तक जाएँ, तारीखें चुनें और **Generate report** दबाएँ। इसमें दिखता है कि लोगों ने क्या पूछा, और सारांश **English** और **हिन्दी** दोनों में होता है। **Download (.md)** से रिपोर्ट सेव होती है। प्रतिभागी और मोबाइल ऐप रिपोर्ट नहीं बना सकते।",
+};
+
+/** The reply language: the picker's choice first, else Hindi when the question is in Devanagari. */
+const wantsHindi = (lang: string | undefined, question: string) => lang === "hi" || (!lang && /[ऀ-ॿ]/.test(question));
+
 export async function chat(input: ChatInput, llm: Llm = cerebras): Promise<ChatOutput> {
   return (await chatTurn(input, llm)).out;
 }
@@ -45,12 +56,14 @@ export async function chat(input: ChatInput, llm: Llm = cerebras): Promise<ChatO
 export async function chatTurn(input: ChatInput, llm: Llm = cerebras): Promise<{ out: ChatOutput; outcome: Outcome }> {
   const history = input.messages.slice(-10).map((m) => ({ role: m.role, content: String(m.content).slice(0, 2000) }));
   const question = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
+  if (REPORT_ASK.test(question)) {
+    return { out: finish(REPORT_REPLY[wantsHindi(input.lang, question) ? "hi" : "en"], "general", [], []), outcome: "answered" };
+  }
   const { helper } = await route(question, input.screen, llm);
   // Without a token, account and status have nothing true to say about this
   // person: a fixed reply, so no model can invent a balance or an upload's state.
   if (!input.token && (helper === "account" || helper === "status")) {
-    const hi = input.lang === "hi" || (!input.lang && /[ऀ-ॿ]/.test(question));
-    return { out: finish(IN_APP_REPLY[helper][hi ? "hi" : "en"], helper, [], []), outcome: "in_app" };
+    return { out: finish(IN_APP_REPLY[helper][wantsHindi(input.lang, question) ? "hi" : "en"], helper, [], []), outcome: "in_app" };
   }
   const setup = HELPER_SETUP[helper];
   const tools = setup.tools.map((n) => TOOLS[n]!.spec);
@@ -59,6 +72,11 @@ export async function chatTurn(input: ChatInput, llm: Llm = cerebras): Promise<{
   const screen = input.screen ? `\nThey are on the app screen: ${input.screen.slice(0, 80)}.` : "";
 
   const messages: ChatMessage[] = [{ role: "system", content: setup.prompt + lang + signedIn + screen }, ...history];
+  // The picker's language wins over the language of earlier turns: said again
+  // after the conversation, where the model weighs it most.
+  if (input.lang && LANGS[input.lang]) {
+    messages.push({ role: "system", content: `Write your answer in ${LANGS[input.lang]} only, even if earlier messages were in another language.` });
+  }
   const used: string[] = [];
   let pagesRead: string[] = [];
 
