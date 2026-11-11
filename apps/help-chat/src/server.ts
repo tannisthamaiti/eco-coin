@@ -1,8 +1,11 @@
+import crypto from "node:crypto";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { chat } from "./chat";
+import { chatTurn } from "./chat";
 import { config } from "./config";
 import type { Llm } from "./llm";
+import { buildReport } from "./report";
+import { fileLog, langOf, Q_MAX, REPLY_MAX, type TurnLog } from "./turn-log";
 import { loadHelpPages } from "./tools/help-pages";
 
 /** Fixed-window count per IP. In memory: one process, and a restart forgives. */
@@ -21,11 +24,21 @@ export function rateLimiter(perHour: number, now = () => Date.now()) {
   };
 }
 
+/** Constant-time compare, so the secret cannot be guessed a character at a time. */
+function secretMatches(given: string, expected: string): boolean {
+  if (expected.length < 24) return false;
+  const a = crypto.createHash("sha256").update(given).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 const isLocal = (o: string) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
 
-export function createApp(opts: { llm?: Llm; perHour?: number } = {}) {
+export function createApp(opts: { llm?: Llm; perHour?: number; log?: TurnLog | null; reportSecret?: string } = {}) {
   const app = new Hono();
   const allow = rateLimiter(opts.perHour ?? config.ratePerHour);
+  const log = opts.log !== undefined ? opts.log : config.logDir === "off" ? null : fileLog(config.logDir, config.logMonths);
+  const reportSecret = opts.reportSecret ?? config.reportSecret;
 
   app.use("/api/help/*", cors({
     origin: (o) => (o && (config.allowedOrigins.includes(o) || isLocal(o)) ? o : null),
@@ -54,13 +67,33 @@ export function createApp(opts: { llm?: Llm; perHour?: number } = {}) {
     }
     const auth = c.req.header("authorization") ?? "";
     const token = /^Bearer\s+(\S+)$/i.exec(auth)?.[1];
-    const out = await chat({
+    const lang = typeof body.lang === "string" ? body.lang : undefined;
+    const { out, outcome } = await chatTurn({
       messages,
       screen: typeof body.screen === "string" ? body.screen : undefined,
-      lang: typeof body.lang === "string" ? body.lang : undefined,
+      lang,
       token,
     }, opts.llm);
+    const q = String(messages[messages.length - 1].content);
+    log?.add({
+      at: new Date().toISOString(), q: q.slice(0, Q_MAX), helper: out.helper, tools: out.tools_used,
+      lang: langOf(lang, q), outcome, reply: out.reply.slice(0, REPLY_MAX),
+    });
     return c.json(out);
+  });
+
+  // Admin report over the private log. Called server-to-server (the verifier
+  // app's /api/help-report) with the shared secret; never from a browser.
+  app.post("/api/help/report", async (c) => {
+    if (!log || !reportSecret) return c.json({ error: "The report is not set up on this server." }, 503);
+    if (!secretMatches(c.req.header("x-report-secret") ?? "", reportSecret)) return c.json({ error: "Not allowed." }, 401);
+    let body: any;
+    try { body = await c.req.json(); } catch { return c.json({ error: "Send JSON." }, 400); }
+    try {
+      return c.json(await buildReport(log, body?.from, body?.to, opts.llm));
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400);
+    }
   });
 
   return app;

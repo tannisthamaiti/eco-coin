@@ -41,4 +41,9 @@ export const config = {
   helpDir: env("HELP_DIR", path.join(here, "help")),
   llmTimeoutMs: Number(env("LLM_TIMEOUT_MS", "25000")),
   apiTimeoutMs: Number(env("API_TIMEOUT_MS", "8000")),
+  // Private question log for the admin report; "off" keeps nothing.
+  logDir: env("HELP_LOG_DIR", path.join(here, "data")),
+  logMonths: Number(env("HELP_LOG_MONTHS", "12")),
+  // Shared secret for POST /api/help/report; the report is off until it is set (24+ characters).
+  reportSecret: env("HELP_REPORT_SECRET"),
 };

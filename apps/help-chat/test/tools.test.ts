@@ -155,7 +155,7 @@ test("rate limiter allows N per hour per IP", () => {
 });
 
 test("HTTP: CORS only for allowed origins, 429 over the limit, 400 on bad input", async () => {
-  const app = createApp({ llm: async () => ({ content: "hi" }), perHour: 1 });
+  const app = createApp({ llm: async () => ({ content: "hi" }), perHour: 1, log: null });
   const ok = await app.request("/api/help/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: "http://localhost:5173", "X-Real-IP": "1.1.1.1" },

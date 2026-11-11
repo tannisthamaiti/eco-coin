@@ -18,6 +18,9 @@ export type ChatOutput = {
   link?: { label: string; screen: string };
 };
 
+/** How a turn ended, for the private log and the report. Not sent to the person. */
+export type Outcome = "answered" | "in_app" | "no_answer" | "fallback";
+
 const MAX_TOOL_ROUNDS = 3;
 
 const LANGS: Record<string, string> = { hi: "Hindi", en: "English", bn: "Bengali" };
@@ -36,6 +39,10 @@ export const IN_APP_REPLY: Record<"account" | "status", { en: string; hi: string
 };
 
 export async function chat(input: ChatInput, llm: Llm = cerebras): Promise<ChatOutput> {
+  return (await chatTurn(input, llm)).out;
+}
+
+export async function chatTurn(input: ChatInput, llm: Llm = cerebras): Promise<{ out: ChatOutput; outcome: Outcome }> {
   const history = input.messages.slice(-10).map((m) => ({ role: m.role, content: String(m.content).slice(0, 2000) }));
   const question = [...history].reverse().find((m) => m.role === "user")?.content ?? "";
   const { helper } = await route(question, input.screen, llm);
@@ -43,7 +50,7 @@ export async function chat(input: ChatInput, llm: Llm = cerebras): Promise<ChatO
   // person: a fixed reply, so no model can invent a balance or an upload's state.
   if (!input.token && (helper === "account" || helper === "status")) {
     const hi = input.lang === "hi" || (!input.lang && /[ऀ-ॿ]/.test(question));
-    return finish(IN_APP_REPLY[helper][hi ? "hi" : "en"], helper, [], []);
+    return { out: finish(IN_APP_REPLY[helper][hi ? "hi" : "en"], helper, [], []), outcome: "in_app" };
   }
   const setup = HELPER_SETUP[helper];
   const tools = setup.tools.map((n) => TOOLS[n]!.spec);
@@ -61,7 +68,9 @@ export async function chat(input: ChatInput, llm: Llm = cerebras): Promise<ChatO
       const reply = await llm({ messages, tools, toolChoice: last ? "none" : "auto" });
       if (!reply.tool_calls?.length || last) {
         const text = (reply.content ?? "").trim();
-        return finish(text || "Sorry, I could not find an answer to that. Please ask the event organiser.", helper, used, pagesRead);
+        return text
+          ? { out: finish(text, helper, used, pagesRead), outcome: "answered" }
+          : { out: finish("Sorry, I could not find an answer to that. Please ask the event organiser.", helper, used, pagesRead), outcome: "no_answer" };
       }
       messages.push({ role: "assistant", content: reply.content ?? null, tool_calls: reply.tool_calls });
       for (const call of reply.tool_calls) {
@@ -77,7 +86,7 @@ export async function chat(input: ChatInput, llm: Llm = cerebras): Promise<ChatO
       }
     }
   } catch {
-    return fallback(question, helper, used);
+    return { out: fallback(question, helper, used), outcome: "fallback" };
   }
 }
 
