@@ -63,12 +63,6 @@ class Location(Model):
     lng: float
 
 
-class MediaInfo(Model):
-    kind: Literal["photo", "video"]
-    durationSec: Optional[float] = None
-    frames: Optional[int] = None
-
-
 class SubmissionData(Model):
     """`data` is free-form on the server (record<string, unknown>); these are the keys the verifier reads."""
 
@@ -76,7 +70,8 @@ class SubmissionData(Model):
     location: Optional[Location] = None
     notes: Optional[str] = None
     photoUrls: Optional[list[str]] = Field(None, max_length=3, description="Up to 3 photos or video frames (LLM check)")
-    media: Optional[MediaInfo] = None
+    media: Optional[str] = Field(None, max_length=80, examples=["3 frames from a 32-second video"],
+                                 description="Free text shown to the LLM; set when photoUrls are frames from a video")
     videoUrl: Optional[str] = Field(None, description="Required for a recitation option: the caller's own R2 upload, 15 min max")
 
 

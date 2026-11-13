@@ -6242,46 +6242,6 @@
         ],
         "title": "Mechanism"
       },
-      "MediaInfo": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "photo",
-              "video"
-            ],
-            "title": "Kind"
-          },
-          "durationSec": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Durationsec"
-          },
-          "frames": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Frames"
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "required": [
-          "kind"
-        ],
-        "title": "MediaInfo"
-      },
       "MessageOut": {
         "properties": {
           "message": {
@@ -8120,11 +8080,17 @@
           "media": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/MediaInfo"
+                "type": "string",
+                "maxLength": 80
               },
               {
                 "type": "null"
               }
+            ],
+            "title": "Media",
+            "description": "Free text shown to the LLM; set when photoUrls are frames from a video",
+            "examples": [
+              "3 frames from a 32-second video"
             ]
           },
           "videoUrl": {

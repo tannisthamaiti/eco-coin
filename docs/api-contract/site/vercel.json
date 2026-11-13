@@ -1,0 +1,11 @@
+{
+  "cleanUrls": true,
+  "rewrites": [
+    { "source": "/api/help/chat", "destination": "https://upload.escache.org/ecocoin/help/api/help/chat" },
+    { "source": "/api/:path*", "destination": "https://eco-coin-verifier-trial.vercel.app/api/:path*" }
+  ],
+  "headers": [
+    { "source": "/code/(.*)", "headers": [{ "key": "Content-Type", "value": "text/plain; charset=utf-8" }] },
+    { "source": "/(.*)", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] }
+  ]
+}

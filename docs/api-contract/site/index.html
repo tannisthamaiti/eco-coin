@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Eco-coin API Contract</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&display=swap">
+<style>
+/* Layout: a reference desk. Sticky top bar with service tabs, then the selected spec or code file below. */
+:root {
+  --bg: #f6f8f5;
+  --surface: #ffffff;
+  --ink: #18231d;
+  --muted: #5b6b62;
+  --line: #d9e1db;
+  --accent: #1f7a4d;      /* leaf green: eco-coin */
+  --accent-soft: #e3f1e8;
+  --water: #1d6fa3;       /* recital / Paani */
+  --code-bg: #eef2ef;
+  --f-display: "Bricolage Grotesque", "IBM Plex Sans", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #111814; --surface: #17201b; --ink: #e3ece6; --muted: #98a89f; --line: #2a3730;
+  --accent: #5cc48e; --accent-soft: #1d3327; --water: #6bb6e6; --code-bg: #1b2620; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #111814; --surface: #17201b; --ink: #e3ece6; --muted: #98a89f; --line: #2a3730;
+  --accent: #5cc48e; --accent-soft: #1d3327; --water: #6bb6e6; --code-bg: #1b2620; color-scheme: dark }
+
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 1180px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+header.intro { padding-block: 28px 18px; display: grid; gap: 10px; }
+.eyebrow { font-family: var(--f-mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+h1 { font-family: var(--f-display); font-weight: 700; font-size: clamp(26px, 4vw, 38px); line-height: 1.1; margin: 0; text-wrap: balance; }
+.lede { max-width: 68ch; color: var(--muted); margin: 0; }
+.hosts { display: flex; flex-wrap: wrap; gap: 8px 18px; font-family: var(--f-mono); font-size: 12.5px; color: var(--muted); }
+.hosts b { color: var(--ink); font-weight: 500; }
+
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+nav.tabs { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--surface); border-block: 1px solid var(--line); }
+nav.tabs .wrap { display: flex; gap: 4px; overflow-x: auto; padding-block: 8px; }
+.tab { flex: none; font: 500 14px var(--f-body); color: var(--muted); background: none; border: 1px solid transparent; border-radius: 8px; padding: 7px 12px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.tab:focus-visible, .file:focus-visible, .copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.count { font-family: var(--f-mono); font-size: 11.5px; font-variant-numeric: tabular-nums; opacity: .8; }
+
+.blurb { padding-block: 16px 4px; color: var(--muted); }
+.blurb strong { color: var(--ink); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px; padding-block: 6px 12px; }
+.chip { font: 500 12px var(--f-mono); padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
+.chip.c { color: var(--accent); }
+.chip.w { color: var(--water); }
+
+#spec { min-height: 60vh; background: var(--surface); border-top: 1px solid var(--line); }
+#spec .loading { padding: 40px 16px; color: var(--muted); text-align: center; }
+
+/* Code view */
+.code-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; padding-block: 16px 40px; }
+@media (max-width: 760px) { .code-grid { grid-template-columns: minmax(0, 1fr); } }
+.files { display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 760px) { .files { flex-direction: row; flex-wrap: wrap; gap: 6px; } }
+.file { text-align: left; font: 13px var(--f-mono); color: var(--ink); background: none; border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+.file small { display: block; font-family: var(--f-body); color: var(--muted); font-size: 12px; }
+.file[aria-selected="true"] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+@media (max-width: 760px) { .file small { display: none; } }
+.viewer { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.viewer-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); font: 13px var(--f-mono); }
+.copy { font: 500 12.5px var(--f-body); color: var(--accent); background: var(--accent-soft); border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+pre.src { margin: 0; padding: 14px; overflow: auto; max-height: 75vh; background: var(--code-bg); font: 12.5px/1.55 var(--f-mono); tab-size: 4; }
+.run { padding-block: 0 8px; font-size: 14px; color: var(--muted); }
+.run code { font-family: var(--f-mono); font-size: 12.5px; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* Try it live */
+.play { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding-block: 8px 40px; align-items: start; }
+@media (max-width: 900px) { .play { grid-template-columns: minmax(0, 1fr); } }
+.steps { display: grid; gap: 14px; min-width: 0; }
+.step { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
+.step h3 { margin: 0; font: 600 15px var(--f-display); display: flex; gap: 8px; align-items: baseline; }
+.step h3 .n { font: 500 12px var(--f-mono); color: var(--accent); }
+.step p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.row > label { flex: 1 1 140px; min-width: 0; }
+label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+input, select, textarea { font: 14px var(--f-body); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; width: 100%; min-width: 0; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.btn { font: 500 14px var(--f-body); color: #fff; background: var(--accent); border: 0; border-radius: 7px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+:root[data-theme="dark"] .btn { color: #0d1611; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn { color: #0d1611; } }
+.btn.ghost { background: var(--accent-soft); color: var(--accent); }
+.btn:disabled { opacity: .5; cursor: progress; }
+.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.status { font: 13px var(--f-mono); color: var(--muted); min-height: 1.4em; overflow-wrap: anywhere; }
+.status.err { color: #c0443a; }
+.verdict { border-radius: 8px; padding: 10px 12px; background: var(--code-bg); display: grid; gap: 6px; font-size: 14px; }
+.pill { display: inline-block; font: 600 12px var(--f-mono); padding: 2px 8px; border-radius: 999px; background: var(--line); }
+.pill.PASS { background: #2f8f5b; color: #fff; } .pill.FAIL { background: #b8443c; color: #fff; } .pill.UNCERTAIN { background: #b8862a; color: #fff; }
+.log { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 64px); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: calc(100vh - 90px); }
+@media (max-width: 900px) { .log { position: static; max-height: 70vh; } }
+.log-items { overflow: auto; display: grid; align-content: start; }
+.call { border-top: 1px solid var(--line); }
+.call summary { cursor: pointer; padding: 8px 12px; font: 12.5px var(--f-mono); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.call summary .m { font-weight: 600; color: var(--water); }
+.call summary .st { margin-left: auto; font-variant-numeric: tabular-nums; }
+.call summary .st.bad { color: #c0443a; }
+.call pre { margin: 0 12px 10px; padding: 10px; background: var(--code-bg); border-radius: 6px; overflow: auto; max-height: 320px; font: 12px/1.5 var(--f-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.call .lbl { margin: 0 12px; font: 11px var(--f-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.note { border-left: 3px solid var(--water); background: var(--code-bg); padding: 8px 12px; border-radius: 0 8px 8px 0; font-size: 13.5px; color: var(--ink); }
+.offline { padding-block: 20px 40px; }
+</style>
+<style>html{color-scheme:light} body{margin:0} [hidden]{display:none!important} *,*::before,*::after{box-sizing:border-box}</style>
+</head>
+<body>
+
+<header class="wrap intro">
+  <div class="eyebrow">Backend contract · FastAPI + Pydantic · 13 Nov 2026</div>
+  <h1>Eco-coin API Contract</h1>
+  <p class="lede">Request and response models and route signatures for every eco-coin backend endpoint, read from the TypeScript code. The routes are stubs that return 501. Use this to build a client or to port a service.</p>
+  <div class="hosts">
+    <span><b>Eco-coin API</b> upload.escache.org/ecocoin/api/v1</span>
+    <span><b>Verifier trial</b> eco-coin-verifier-trial.vercel.app</span>
+    <span><b>Help Chat</b> upload.escache.org/ecocoin/help</span>
+  </div>
+</header>
+
+<nav class="tabs" aria-label="Sections">
+  <div class="wrap" role="tablist">
+    <button class="tab" role="tab" id="tab-try" data-view="try">Try it live</button>
+    <button class="tab" role="tab" id="tab-checks" data-view="checks">Check APIs <span class="count">18</span></button>
+    <button class="tab" role="tab" id="tab-api" data-view="api">Eco-coin API <span class="count">54</span></button>
+    <button class="tab" role="tab" id="tab-trial" data-view="trial">Verifier trial <span class="count">13</span></button>
+    <button class="tab" role="tab" id="tab-help" data-view="help">Help Chat <span class="count">3</span></button>
+    <button class="tab" role="tab" id="tab-code" data-view="code">Python code <span class="count">9 files</span></button>
+  </div>
+</nav>
+
+<section id="blurb" class="wrap blurb"></section>
+<section id="spec-wrap"><div id="spec"><div class="loading">Loading the API reference…</div></div></section>
+
+<section id="try" class="wrap" hidden>
+  <div id="try-offline" class="offline" hidden>
+    <p class="note">Live calls only work on the hosted copy of this page. Open <a href="https://eco-coin-api-docs.vercel.app/#try">eco-coin-api-docs.vercel.app</a> to try them.</p>
+  </div>
+  <div id="try-live" class="play">
+    <div class="steps">
+      <div class="note">These calls go to the <strong>live verifier on Vercel</strong> and the <strong>Help Chat on Hetzner</strong> through this site, so real photos and videos are really checked and stored. Every request and reply is shown on the right. The Hetzner eco-coin API can't be tried yet, because its database (Supabase) is switched off.</div>
+
+      <form class="step" id="f-login">
+        <h3><span class="n">1</span>Log in</h3>
+        <p>Use a verifier trial account. Admin accounts can also see draft events and have no hourly limit.</p>
+        <div class="row">
+          <label for="lg-user">Username<input id="lg-user" autocomplete="username" required></label>
+          <label for="lg-pass">Password<input id="lg-pass" type="password" autocomplete="current-password" required></label>
+          <button class="btn" id="lg-go" type="submit">Log in</button>
+        </div>
+        <div class="status" id="lg-status"></div>
+      </form>
+
+      <form class="step" id="f-event">
+        <h3><span class="n">2</span>Pick an event and option</h3>
+        <div class="row">
+          <label for="ev-version">Version<select id="ev-version"><option>v2</option><option>v1</option></select></label>
+          <button class="btn ghost" id="ev-load" type="submit">Load events</button>
+        </div>
+        <div class="row">
+          <label for="ev-id">Event<select id="ev-id"><option value="">Load events first</option></select></label>
+          <label for="ev-opt">Option<select id="ev-opt"><option value="">Pick an event</option></select></label>
+        </div>
+        <div class="status" id="ev-status"></div>
+      </form>
+
+      <form class="step" id="f-sub">
+        <h3><span class="n">3</span>Upload and submit</h3>
+        <p id="sub-hint">Photos (up to 3) or one video. From a video, 3 frames go to the LLM and the original is kept in R2.</p>
+        <label for="sub-files">Photos or video<input id="sub-files" type="file" accept="image/*,video/*" multiple></label>
+        <div class="row">
+          <label for="sub-part">participationId<input id="sub-part" value="dev-test-1" pattern="[A-Za-z0-9_\-]{1,64}" required></label>
+          <label for="sub-seq">seqNum<input id="sub-seq" type="number" min="1" value="1" required></label>
+          <label for="sub-date">plantedOn<input id="sub-date" type="date"></label>
+        </div>
+        <div class="row">
+          <label for="sub-lat">Latitude<input id="sub-lat" type="number" step="any" value="23.34"></label>
+          <label for="sub-lng">Longitude<input id="sub-lng" type="number" step="any" value="85.31"></label>
+        </div>
+        <label for="sub-notes">Notes (optional)<input id="sub-notes"></label>
+        <div class="row"><button class="btn" id="sub-go" type="submit">Upload and submit</button></div>
+        <div class="status" id="sub-status"></div>
+        <div class="verdict" id="sub-verdict" hidden></div>
+        <div class="row" id="sub-poll-row" hidden>
+          <button class="btn ghost" id="sub-poll" type="button">Check status now</button>
+        </div>
+        <p>Resubmission: sending the same seqNum with the same data returns the stored result, and different data under a used seqNum gets 409. Use the next seqNum for a new attempt.</p>
+      </form>
+
+      <form class="step" id="f-help">
+        <h3><span class="n">4</span>Ask the Help Chat</h3>
+        <div class="row">
+          <label for="hc-q">Question<input id="hc-q" value="How do I earn Rainbow Currency?"></label>
+          <label for="hc-lang" style="flex: 0 1 90px">Language<select id="hc-lang"><option>en</option><option>hi</option></select></label>
+          <button class="btn ghost" id="hc-go" type="submit">Ask</button>
+        </div>
+        <div class="status" id="hc-status"></div>
+      </form>
+
+      <form class="step" id="f-raw">
+        <h3><span class="n">5</span>Any other call</h3>
+        <p>Send any verifier trial request yourself, for example <code>GET /api/status?version=v2&amp;eventId=…&amp;participationId=…&amp;seqNum=1</code>.</p>
+        <div class="row">
+          <label for="raw-m" style="flex: 0 1 100px">Method<select id="raw-m"><option>GET</option><option>POST</option><option>PUT</option></select></label>
+          <label for="raw-p">Path<input id="raw-p" value="/api/health"></label>
+          <button class="btn ghost" id="raw-go" type="submit">Send</button>
+        </div>
+        <label for="raw-b">JSON body (POST and PUT)<textarea id="raw-b" rows="3" spellcheck="false"></textarea></label>
+      </form>
+    </div>
+
+    <div class="log" aria-live="polite">
+      <div class="viewer-bar"><span>Requests and replies</span><button class="copy" id="log-clear" type="button">Clear</button></div>
+      <div class="log-items" id="log"><p class="status" style="padding: 12px">Nothing sent yet.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="code" class="wrap" hidden>
+  <p class="run">To run it locally: <code>pip install -r requirements.txt</code>, then <code>uvicorn check_apis:app</code> and open <code>/docs</code>. <code>python export_openapi.py</code> rebuilds the OpenAPI files.</p>
+  <div class="code-grid">
+    <div class="files" role="tablist" aria-label="Files" id="files"></div>
+    <div class="viewer">
+      <div class="viewer-bar"><span id="fname"></span><button class="copy" id="copy" type="button">Copy</button></div>
+      <pre class="src" id="src"></pre>
+    </div>
+  </div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/redoc@2.1.5/bundles/redoc.standalone.js"></script>
+<script>
+const LIVE = /(^|\.)eco-coin-api-docs[^.]*\.vercel\.app$/.test(location.hostname) || location.hostname === "localhost" || location.hostname === "docs.local";
+const VIEWS = {
+  try: { blurb: `<strong>Try the real APIs.</strong> Log in with a verifier trial account, upload a real photo, video or recital, and see the exact requests and replies.` },
+  checks: { spec: "openapi/check-apis.json",
+    blurb: `<strong>Photo, video, recital and resubmission.</strong> The routes that upload evidence, check it and resubmit it, across all three hosts. Each operation lists its own server and who does the checking.`,
+    legend: true },
+  api:   { spec: "openapi/ecocoin-api.json",
+    blurb: `<strong>Express on Hetzner.</strong> Auth, users and profiles, wallets, activities and events, votes, upload, and the LLM verifier. Sign in with <code>POST /auth/signin</code> and send <code>Authorization: Bearer &lt;JWT&gt;</code>. Admin routes also need an ADMIN profile. <strong>Not live right now:</strong> its database (Supabase) is switched off, so sign-in and everything after it fail.` },
+  trial: { spec: "openapi/verifier-trial.json",
+    blurb: `<strong>Vercel functions.</strong> The live verifier with login, events, uploads, submit and status, plus the recital queue that the Hetzner worker calls with its shared secret. Login is the <code>vt_session</code> cookie.` },
+  help:  { spec: "openapi/help-chat.json",
+    blurb: `<strong>Hono on Hetzner.</strong> The in-app Help Chat. There's no sign-in, and each IP gets 30 questions an hour. The report route is server to server only.` },
+  code:  { blurb: `<strong>The contract source.</strong> Every file needed to run the stubs or regenerate the OpenAPI files. Use Copy to take a file.` },
+};
+const FILES = [
+  ["README.md", "Inventory, sources, notes"],
+  ["check_apis.py", "Photo, video, recital, resubmission"],
+  ["ecocoin_api.py", "Eco-coin API, 54 routes"],
+  ["verifier_trial.py", "Vercel trial, 13 routes"],
+  ["help_chat.py", "Help Chat, 3 routes"],
+  ["verifier_models.py", "Verifier and recital models"],
+  ["common.py", "Envelopes and errors"],
+  ["export_openapi.py", "Writes openapi/*.json"],
+  ["requirements.txt", "Dependencies"],
+];
+
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function theme() {
+  return {
+    colors: { primary: { main: cssVar("--accent") }, text: { primary: cssVar("--ink"), secondary: cssVar("--muted") },
+              border: { dark: cssVar("--line"), light: cssVar("--line") }, http: { get: "#2f8f5b", post: "#2a6fb0", put: "#a0662a", patch: "#7a55b3", delete: "#b8443c" } },
+    typography: { fontSize: "15px", fontFamily: "IBM Plex Sans, system-ui, sans-serif",
+                  headings: { fontFamily: "Bricolage Grotesque, IBM Plex Sans, sans-serif", fontWeight: "600" },
+                  code: { fontFamily: "IBM Plex Mono, monospace", fontSize: "13px", color: cssVar("--ink"), backgroundColor: cssVar("--code-bg") } },
+    sidebar: { backgroundColor: cssVar("--bg"), textColor: cssVar("--ink"), activeTextColor: cssVar("--accent") },
+    rightPanel: { backgroundColor: "#1a2520", textColor: "#e3ece6" },
+    schema: { nestedBackground: cssVar("--code-bg"), typeNameColor: cssVar("--muted"), linesColor: cssVar("--line") },
+  };
+}
+
+const specCache = {};
+let current = null;
+async function show(view) {
+  if (!VIEWS[view]) view = "checks";
+  current = view;
+  document.querySelectorAll(".tab").forEach(t => t.setAttribute("aria-selected", String(t.dataset.view === view)));
+  const v = VIEWS[view];
+  document.getElementById("blurb").innerHTML = v.blurb + (v.legend
+    ? `<div class="legend"><span class="chip c">Checked by Cerebras: photos, video frames</span><span class="chip w">Checked by the Hetzner CPU worker: recital</span><span class="chip">No check: upload and bookkeeping</span></div>` : "");
+  const isCode = view === "code", isTry = view === "try";
+  document.getElementById("code").hidden = !isCode;
+  document.getElementById("try").hidden = !isTry;
+  document.getElementById("spec-wrap").hidden = isCode || isTry;
+  if (isTry) { document.getElementById("try-offline").hidden = LIVE; document.getElementById("try-live").hidden = !LIVE; return; }
+  if (isCode) { if (!document.getElementById("src").textContent) openFile(FILES[0][0]); return; }
+  const el = document.getElementById("spec");
+  el.innerHTML = '<div class="loading">Loading the API reference…</div>';
+  try {
+    const spec = specCache[v.spec] || (specCache[v.spec] = await (await fetch(v.spec)).json());
+    if (current !== view) return;
+    if (!window.Redoc) throw new Error("The API viewer could not load.");
+    Redoc.init(spec, { theme: theme(), hideDownloadButton: false, expandResponses: "200,201,202", jsonSampleExpandLevel: 3,
+                       pathInMiddlePanel: true, sortTagsAlphabetically: false, nativeScrollbars: true }, el);
+  } catch (e) {
+    el.innerHTML = `<div class="loading">${e.message} Reload the page to try again.</div>`;
+  }
+}
+
+const fileCache = {};
+async function openFile(name) {
+  document.querySelectorAll(".file").forEach(f => f.setAttribute("aria-selected", String(f.dataset.name === name)));
+  document.getElementById("fname").textContent = name;
+  const src = document.getElementById("src");
+  src.textContent = "Loading…";
+  try {
+    fileCache[name] = fileCache[name] || await (await fetch("code/" + name)).text();
+    src.textContent = fileCache[name];
+  } catch { src.textContent = "This file could not be loaded. Reload the page to try again."; }
+}
+
+const filesEl = document.getElementById("files");
+for (const [name, note] of FILES) {
+  const b = document.createElement("button");
+  b.className = "file"; b.type = "button"; b.dataset.name = name; b.id = "file-" + name.replace(/\W/g, "-");
+  b.setAttribute("role", "tab");
+  b.innerHTML = `${name}<small>${note}</small>`;
+  b.addEventListener("click", () => openFile(name));
+  filesEl.appendChild(b);
+}
+document.getElementById("copy").addEventListener("click", async (e) => {
+  const btn = e.currentTarget, text = document.getElementById("src").textContent;
+  try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; }
+  catch { const r = document.createRange(); r.selectNodeContents(document.getElementById("src"));
+          const s = getSelection(); s.removeAllRanges(); s.addRange(r); btn.textContent = "Selected, press Ctrl+C"; }
+  setTimeout(() => (btn.textContent = "Copy"), 2000);
+});
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => { location.hash = t.dataset.view; }));
+window.addEventListener("hashchange", () => show(location.hash.slice(1)));
+show(location.hash.slice(1) || (LIVE ? "try" : "checks"));
+</script>
+<script>
+/* ---------- Try it live: calls go to /api/* on this site, which Vercel forwards to the live services. ---------- */
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const logEl = $("log");
+  let logged = 0;
+  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const shorten = (v) => JSON.stringify(v, (k, x) => (typeof x === "string" && x.startsWith("data:") ? x.slice(0, 40) + `… (${Math.round(x.length / 1024)} KB)` : x), 2);
+  const say = (el, text, bad) => { el.textContent = text; el.classList.toggle("err", !!bad); };
+
+  function addLog(method, url, reqBody, status, ms, resBody) {
+    if (!logged++) logEl.innerHTML = "";
+    const d = document.createElement("details");
+    d.className = "call";
+    const bad = !status || status >= 400;
+    d.innerHTML = `<summary><span class="m">${esc(method)}</span><span>${esc(url.length > 70 ? url.slice(0, 70) + "…" : url)}</span>`
+      + `<span class="st ${bad ? "bad" : ""}">${status || "failed"} · ${ms} ms</span></summary>`
+      + (reqBody !== undefined ? `<div class="lbl">Request body</div><pre>${esc(shorten(reqBody))}</pre>` : "")
+      + `<div class="lbl">Reply</div><pre>${esc(typeof resBody === "string" ? resBody : shorten(resBody))}</pre>`;
+    logEl.prepend(d);
+    for (const x of logEl.querySelectorAll("details[open]")) x.open = false;
+    d.open = true;
+  }
+
+  async function call(method, url, body, { log = true } = {}) {
+    const t0 = performance.now();
+    let res, data;
+    try {
+      res = await fetch(url, { method, credentials: "same-origin",
+        headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+        body: body !== undefined ? JSON.stringify(body) : undefined });
+      const text = await res.text();
+      try { data = text ? JSON.parse(text) : {}; } catch { data = text; }
+    } catch (e) {
+      if (log) addLog(method, url, body, 0, Math.round(performance.now() - t0), String(e.message || e));
+      throw new Error("The request did not reach the server. Check your connection.");
+    }
+    if (log) addLog(method, url, body, res.status, Math.round(performance.now() - t0), data);
+    if (!res.ok) throw new Error((data && (data.message || data.error)) || `The server answered ${res.status}.`);
+    return data;
+  }
+  $("log-clear").addEventListener("click", () => { logged = 0; logEl.innerHTML = '<p class="status" style="padding: 12px">Nothing sent yet.</p>'; });
+
+  async function busy(btn, fn) { btn.disabled = true; try { await fn(); } finally { btn.disabled = false; } }
+
+  // 1. Login
+  (async () => { try { const s = await call("GET", "/api/login", undefined, { log: false }); say($("lg-status"), `Logged in as ${s.username} (${s.role}).`); } catch {} })();
+  $("f-login").addEventListener("submit", (e) => { e.preventDefault(); busy($("lg-go"), async () => {
+    try {
+      const s = await call("POST", "/api/login", { username: $("lg-user").value.trim(), password: $("lg-pass").value });
+      say($("lg-status"), `Logged in as ${s.username} (${s.role}).`);
+      $("lg-pass").value = "";
+      loadEvents();
+    } catch (err) { say($("lg-status"), err.message, true); }
+  }); });
+
+  // 2. Events
+  let events = [], current = null;
+  const version = () => $("ev-version").value;
+  const isRecital = () => current?.options.find((o) => o.id === $("ev-opt").value)?.check === "recitation";
+  async function loadEvents() {
+    try {
+      events = (await call("GET", `/api/event?version=${version()}`)).events || [];
+      $("ev-id").innerHTML = events.length
+        ? events.map((ev) => `<option value="${esc(ev.eventId)}">${esc(ev.eventId)}${ev.publishedAt ? "" : " (draft)"}</option>`).join("")
+        : '<option value="">No events for this version</option>';
+      say($("ev-status"), `${events.length} event(s).`);
+      if (events.length) await loadEvent();
+    } catch (err) { say($("ev-status"), err.message, true); }
+  }
+  async function loadEvent() {
+    const id = $("ev-id").value;
+    if (!id) return;
+    try {
+      current = await call("GET", `/api/event?event=${encodeURIComponent(id)}&version=${version()}`);
+      $("ev-opt").innerHTML = current.options.map((o) =>
+        `<option value="${esc(o.id)}">${esc(o.label?.en || o.id)} · ${o.check === "recitation" ? "recital check" : "LLM check"}</option>`).join("");
+      if (!current.publishedAt) say($("ev-status"), "This event is a draft, so submissions will be refused until it's published.", true);
+      else say($("ev-status"), `Published ${current.publishedAt.slice(0, 10)}.`);
+      hint();
+    } catch (err) { say($("ev-status"), err.message, true); }
+  }
+  function hint() {
+    $("sub-hint").textContent = isRecital()
+      ? "Recital check: one video of the whole Paani Baawni (15 min max, 200 MB). It's checked on the Hetzner CPU worker, and the verdict can take up to 24 hours."
+      : "LLM check: photos (up to 3) or one video. From a video, 3 frames go to the LLM and the original is kept in R2.";
+  }
+  $("f-event").addEventListener("submit", (e) => { e.preventDefault(); busy($("ev-load"), loadEvents); });
+  $("ev-version").addEventListener("change", loadEvents);
+  $("ev-id").addEventListener("change", loadEvent);
+  $("ev-opt").addEventListener("change", hint);
+  $("sub-date").value = new Date().toISOString().slice(0, 10);
+
+  // 3. Media helpers (same steps as the verifier trial app)
+  function shrink(file, max = 1280) {
+    return new Promise((resolve, reject) => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        const s = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL("image/jpeg", 0.8));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(`${file.name} could not be read as an image.`)); };
+      img.src = url;
+    });
+  }
+  function framesFrom(file, n) {
+    return new Promise((resolve, reject) => {
+      const v = document.createElement("video"), url = URL.createObjectURL(file);
+      v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+      v.onerror = () => { URL.revokeObjectURL(url); reject(new Error("This video could not be read in the browser. Try an mp4.")); };
+      v.onloadedmetadata = async () => {
+        const seconds = v.duration;
+        if (!isFinite(seconds) || seconds <= 0) { URL.revokeObjectURL(url); return reject(new Error("Could not read the video's length.")); }
+        const frames = [];
+        for (let i = 0; i < n; i++) {
+          await new Promise((r) => { v.onseeked = r; v.currentTime = seconds * (0.15 + (0.7 * i) / Math.max(1, n - 1)); });
+          const s = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+          const c = document.createElement("canvas");
+          c.width = Math.round(v.videoWidth * s); c.height = Math.round(v.videoHeight * s);
+          c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+          frames.push(c.toDataURL("image/jpeg", 0.8));
+        }
+        URL.revokeObjectURL(url);
+        resolve({ frames, seconds });
+      };
+    });
+  }
+  async function uploadVideo(file) {
+    const type = file.type || "video/mp4";
+    const { key, uploadId, partSize, parts } = await call("POST", "/api/video-upload?action=start", { type, bytes: file.size });
+    const done = [];
+    let sent = 0;
+    try {
+      for (const p of parts) {
+        const blob = file.slice((p.partNumber - 1) * partSize, p.partNumber * partSize);
+        let r;
+        try { r = await fetch(p.url, { method: "PUT", body: blob }); }
+        catch { throw new Error("R2 refused the upload from this site. Its CORS rule needs to allow eco-coin-api-docs.vercel.app."); }
+        const etag = r.headers.get("ETag");
+        if (!r.ok) throw new Error(`R2 refused part ${p.partNumber} (${r.status}).`);
+        if (!etag) throw new Error("R2 did not return the part's ETag. Its CORS rule needs to expose ETag.");
+        done.push({ partNumber: p.partNumber, etag });
+        sent += blob.size;
+        say($("sub-status"), `Uploading the video to R2… ${Math.round((100 * sent) / file.size)}%`);
+      }
+      addLog("PUT", `R2 presigned URLs × ${parts.length} parts`, undefined, 200, 0, { parts: done });
+      return (await call("POST", "/api/video-upload?action=complete", { key, uploadId, parts: done })).url;
+    } catch (e) {
+      call("POST", "/api/video-upload?action=abort", { key, uploadId }).catch(() => {});
+      throw e;
+    }
+  }
+
+  // 3. Submit
+  let lastQuery = null, pollTimer = null;
+  function showResult(r) {
+    const box = $("sub-verdict");
+    box.hidden = false;
+    if (r.status !== "checked" || !r.verdict) {
+      box.innerHTML = `<div><span class="pill">checking</span> Submitted ${esc((r.submittedAt || "").replace("T", " ").slice(0, 16))} UTC. The verdict isn't ready yet.</div>`;
+      $("sub-poll-row").hidden = false;
+      return false;
+    }
+    const v = r.verdict;
+    box.innerHTML = `<div><span class="pill ${esc(v.result)}">${esc(v.result)}</span> score ${esc(v.score)}${typeof v.count === "number" ? ` · count ${v.count}` : ""} · ${esc(v.model)}</div>`
+      + `<div>${v.reasons.map(esc).join("<br>")}</div>`
+      + (v.findings?.length ? `<div style="color: var(--muted)">${v.findings.map(esc).join("<br>")}</div>` : "");
+    $("sub-poll-row").hidden = true;
+    return true;
+  }
+  async function poll() {
+    if (!lastQuery) return;
+    clearTimeout(pollTimer);
+    try {
+      const r = await call("GET", `/api/status?${lastQuery}`);
+      if (!showResult(r)) pollTimer = setTimeout(poll, isRecital() ? 60000 : 15000);
+    } catch (err) { say($("sub-status"), err.message, true); }
+  }
+  $("sub-poll").addEventListener("click", poll);
+
+  $("f-sub").addEventListener("submit", (e) => { e.preventDefault(); busy($("sub-go"), async () => {
+    $("sub-verdict").hidden = true; $("sub-poll-row").hidden = true; clearTimeout(pollTimer);
+    try {
+      if (!current) throw new Error("Pick an event and option first (step 2).");
+      const files = [...$("sub-files").files];
+      const video = files.find((f) => f.type.startsWith("video/"));
+      const images = files.filter((f) => f.type.startsWith("image/")).slice(0, 3);
+      const recital = isRecital();
+      if (recital && !video) throw new Error("A recital check needs one video of the whole recital.");
+      if (!recital && !video && !images.length) throw new Error("Choose up to 3 photos or one video.");
+
+      const photoUrls = [];
+      let videoUrl = "", media;
+      if (!recital) {
+        let dataUrls;
+        if (video) {
+          say($("sub-status"), "Taking 3 frames from the video…");
+          const { frames, seconds } = await framesFrom(video, 3);
+          dataUrls = frames;
+          media = `${frames.length} frames from a ${Math.round(seconds)}-second video`;
+        } else {
+          say($("sub-status"), "Shrinking the photos…");
+          dataUrls = await Promise.all(images.map((f) => shrink(f)));
+        }
+        for (const [i, d] of dataUrls.entries()) {
+          say($("sub-status"), `Uploading image ${i + 1} of ${dataUrls.length}…`);
+          photoUrls.push((await call("POST", "/api/upload", { dataUrl: d })).url);
+        }
+      }
+      if (video) {
+        try { videoUrl = await uploadVideo(video); }
+        catch (err) {
+          if (recital) throw err;
+          say($("sub-status"), `The original video was not kept (${err.message}) Its frames are still checked.`, true);
+        }
+      }
+      const envelope = {
+        meta: { eventId: current.eventId, activityVersion: version(), participationId: $("sub-part").value.trim(),
+                seqNum: Number($("sub-seq").value), optionId: $("ev-opt").value },
+        data: { plantedOn: $("sub-date").value, location: { lat: Number($("sub-lat").value), lng: Number($("sub-lng").value) },
+                notes: $("sub-notes").value.trim(), photoUrls,
+                ...(media ? { media } : {}), ...(videoUrl ? { videoUrl } : {}) },
+      };
+      say($("sub-status"), recital ? "Submitting the recital…" : "Submitting. The LLM check can take up to a minute…");
+      const r = await call("POST", "/api/submit", envelope);
+      lastQuery = new URLSearchParams({ version: version(), eventId: envelope.meta.eventId,
+        participationId: envelope.meta.participationId, seqNum: String(envelope.meta.seqNum) }).toString();
+      say($("sub-status"), r.created ? `Submitted as seqNum ${envelope.meta.seqNum}.` : `seqNum ${envelope.meta.seqNum} was already sent with the same data, so this is the stored result.`);
+      if (r.created) $("sub-seq").value = envelope.meta.seqNum + 1;
+      if (!showResult(r)) pollTimer = setTimeout(poll, recital ? 60000 : 15000);
+    } catch (err) { say($("sub-status"), err.message, true); }
+  }); });
+
+  // 4. Help chat
+  $("f-help").addEventListener("submit", (e) => { e.preventDefault(); busy($("hc-go"), async () => {
+    try {
+      say($("hc-status"), "Asking…");
+      const r = await call("POST", "/api/help/chat", { messages: [{ role: "user", content: $("hc-q").value }], lang: $("hc-lang").value });
+      say($("hc-status"), r.reply);
+    } catch (err) { say($("hc-status"), err.message, true); }
+  }); });
+
+  // 5. Raw call
+  $("f-raw").addEventListener("submit", (e) => { e.preventDefault(); busy($("raw-go"), async () => {
+    const path = $("raw-p").value.trim();
+    if (!path.startsWith("/api/")) { addLog($("raw-m").value, path, undefined, 0, 0, "Paths must start with /api/."); return; }
+    let body;
+    const m = $("raw-m").value, text = $("raw-b").value.trim();
+    if (m !== "GET" && text) { try { body = JSON.parse(text); } catch { addLog(m, path, undefined, 0, 0, "The body is not valid JSON."); return; } }
+    await call(m, path, body).catch(() => {});
+  }); });
+})();
+</script>
+
+</body>
+</html>
