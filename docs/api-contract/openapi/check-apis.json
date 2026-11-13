@@ -1,0 +1,4165 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Eco-coin check APIs",
+    "description": "Eco-coin check APIs: photo check, video check, recital check and resubmission.\n\nOne focused contract over the routes that upload evidence, check it (Cerebras\nLLM/vision for photos and video frames, the Hetzner CPU speech-to-text worker for\nthe Paani Baawni recital) and resubmit it. The Help Chat routes are included at\nthe end because they also call Cerebras.\n\nRead from branch verifier-r2 @ 1345b6b (Express API and Vercel trial) and\nhelp-chat @ a8caf11. Models and signatures are reused from ecocoin_api.py,\nverifier_trial.py and help_chat.py, so there is one source of truth. Every route\nreturns 501 (contract only).\n\nThe routes live on three hosts, so each operation carries its own `servers`\nentry. Paths are relative to that server.\n\nHow the pieces fit:\n- **Photo check**: upload the photo, submit, read the verdict. Cerebras judges it.\n- **Video check**: upload the video in parts to R2, submit (the app also sends\n  3 frames). The Express API measures the video (media.video) and Cerebras\n  judges the frames.\n- **Recital check**: upload the whole recital video, then submit with a drive\n  option whose `check` is \"recitation\". The submit returns `checking`. The\n  Hetzner worker claims the job, runs speech-to-text on CPU (no Cerebras) and\n  posts the result. The app polls status until it is `checked` (up to 24 h).\n- **Resubmission**: sending the same body again returns the stored result, and\n  different data under a used seqNum gets 409. A new attempt is the next seqNum\n  (verifier) or a new round (Express API). On the Express API, a PENDING round\n  can also be edited in place (PATCH). Status re-runs a check that stalled.\n",
+    "version": "2026-11-13"
+  },
+  "paths": {
+    "/upload/signature": {
+      "get": {
+        "tags": [
+          "Photo check"
+        ],
+        "summary": "One-shot signed URL for a submission photo (409 if a video ext is asked)",
+        "description": "**Checked by:** None (upload or bookkeeping only)\n\nSigned one-shot URL for a submission photo (Supabase Storage).",
+        "operationId": "eco_coin_api_photo_signature",
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ext",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "jpg",
+                "jpeg",
+                "png",
+                "webp",
+                "heic"
+              ],
+              "type": "string",
+              "default": "jpg",
+              "title": "Ext"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_PhotoUploadOut_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (already exists, already published, already decided)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream (storage, Supabase, Help Chat server) failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/api/v1",
+            "description": "Eco-coin API (Hetzner)"
+          }
+        ],
+        "x-checked-by": "None (upload or bookkeeping only)"
+      }
+    },
+    "/upload/video/start": {
+      "post": {
+        "tags": [
+          "Video check",
+          "Recital check"
+        ],
+        "summary": "Start a multipart R2 upload; PUT each part to its URL and keep the ETag",
+        "description": "**Checked by:** None (upload or bookkeeping only)\n\nStart a multipart R2 upload (mp4, mov, 3gp; 200 MB max). PUT each part to its URL and keep the ETag.",
+        "operationId": "eco_coin_api_video_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ecocoin_api__VideoStartIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_VideoStartOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/api/v1",
+            "description": "Eco-coin API (Hetzner)"
+          }
+        ],
+        "x-checked-by": "None (upload or bookkeeping only)"
+      }
+    },
+    "/upload/video/complete": {
+      "post": {
+        "tags": [
+          "Video check",
+          "Recital check"
+        ],
+        "summary": "Video Complete",
+        "description": "**Checked by:** None (upload or bookkeeping only)\n\nJoin the parts; returns publicUrl.",
+        "operationId": "eco_coin_api_video_complete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ecocoin_api__VideoCompleteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_VideoCompleteOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in but not allowed (not an admin, or not your file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream (storage, Supabase, Help Chat server) failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/api/v1",
+            "description": "Eco-coin API (Hetzner)"
+          }
+        ],
+        "x-checked-by": "None (upload or bookkeeping only)"
+      }
+    },
+    "/upload/video/abort": {
+      "post": {
+        "tags": [
+          "Video check",
+          "Recital check"
+        ],
+        "summary": "Video Abort",
+        "description": "**Checked by:** None (upload or bookkeeping only)\n\nCancel an unfinished upload.",
+        "operationId": "eco_coin_api_video_abort",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoAbortIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_AbortedOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in but not allowed (not an admin, or not your file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/api/v1",
+            "description": "Eco-coin API (Hetzner)"
+          }
+        ],
+        "x-checked-by": "None (upload or bookkeeping only)"
+      }
+    },
+    "/activities/participations/my/{participationId}/submissions/{threadId}/rounds": {
+      "post": {
+        "tags": [
+          "Photo check",
+          "Video check"
+        ],
+        "summary": "Submit a round (photo/video); checks run in the background",
+        "description": "**Checked by:** Cerebras\n\nStores the round and starts its checks in the background: media.video (length and frames), vision.identify (Cerebras vision, unless PlantNet is set), match.similarity and match.growth (Cerebras compares photos). Waste disposal waits for them and can approve automatically.",
+        "operationId": "eco_coin_api_submit_round",
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "participationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Participationid"
+            }
+          },
+          {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Threadid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoundIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_SubmitRoundOut_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (already exists, already published, already decided)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/api/v1",
+            "description": "Eco-coin API (Hetzner)"
+          }
+        ],
+        "x-checked-by": "Cerebras"
+      }
+    },
+    "/activities/participations/my/{participationId}/submissions/{threadId}/rounds/{submissionId}": {
+      "patch": {
+        "tags": [
+          "Resubmission"
+        ],
+        "summary": "Update Round",
+        "description": "**Checked by:** None (upload or bookkeeping only)\n\nEdit a PENDING round in place. Note: this does NOT re-run the photo/video checks; the officer sees the old findings.",
+        "operationId": "eco_coin_api_update_round",
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "participationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Participationid"
+            }
+          },
+          {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Threadid"
+            }
+          },
+          {
+            "name": "submissionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Submissionid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoundIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_SubmissionThread_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/api/v1",
+            "description": "Eco-coin API (Hetzner)"
+          }
+        ],
+        "x-checked-by": "None (upload or bookkeeping only)"
+      }
+    },
+    "/activities/submissions/rounds/{roundId}/checks": {
+      "get": {
+        "tags": [
+          "Photo check",
+          "Video check"
+        ],
+        "summary": "Automatic check findings for one round (waits up to 8 s)",
+        "description": "**Checked by:** Cerebras\n\nOfficer: the round's findings. Runs any check without a stored answer, waiting up to 8 s.",
+        "operationId": "eco_coin_api_round_checks",
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "roundId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Roundid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_RoundCheckReport_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in but not allowed (not an admin, or not your file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/api/v1",
+            "description": "Eco-coin API (Hetzner)"
+          }
+        ],
+        "x-checked-by": "Cerebras"
+      }
+    },
+    "/verifier/{template}/{version}/submissions": {
+      "post": {
+        "tags": [
+          "Photo check",
+          "Video check",
+          "Recital check",
+          "Resubmission"
+        ],
+        "summary": "Submit a round; the LLM / recitation check runs in the background",
+        "description": "**Checked by:** Cerebras\n\nLLM verdict from the master prompt for photos or video frames. A recitation option queues the recital for the Hetzner worker instead. Same body again = stored result (200); different data under a used seqNum = 409.",
+        "operationId": "eco_coin_api_verifier_submit",
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "description": "Activity template",
+              "examples": [
+                "tree_plantation"
+              ],
+              "title": "Template"
+            },
+            "description": "Activity template"
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "description": "Prompt version",
+              "examples": [
+                "v2"
+              ],
+              "title": "Version"
+            },
+            "description": "Prompt version"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionEnvelope"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_Union_SubmitAccepted__VerifierStatus__"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Same body sent again: stored result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_VerifierStatus_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (already exists, already published, already decided)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/api/v1",
+            "description": "Eco-coin API (Hetzner)"
+          }
+        ],
+        "x-checked-by": "Cerebras"
+      }
+    },
+    "/verifier/{template}/{version}/events/{eventId}/submissions/{participationId}/{seqNum}": {
+      "get": {
+        "tags": [
+          "Photo check",
+          "Video check",
+          "Recital check",
+          "Resubmission"
+        ],
+        "summary": "Status and verdict of the caller's own submission (poll until `checked`)",
+        "description": "**Checked by:** Cerebras\n\nStatus and verdict. A check still `checking` past the retry time is started again (calls Cerebras again).",
+        "operationId": "eco_coin_api_verifier_status",
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Eventid"
+            }
+          },
+          {
+            "name": "participationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Participationid"
+            }
+          },
+          {
+            "name": "seqNum",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 999999,
+              "minimum": 1,
+              "title": "Seqnum"
+            }
+          },
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "description": "Activity template",
+              "examples": [
+                "tree_plantation"
+              ],
+              "title": "Template"
+            },
+            "description": "Activity template"
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "description": "Prompt version",
+              "examples": [
+                "v2"
+              ],
+              "title": "Version"
+            },
+            "description": "Prompt version"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_VerifierStatus_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/api/v1",
+            "description": "Eco-coin API (Hetzner)"
+          }
+        ],
+        "x-checked-by": "Cerebras"
+      }
+    },
+    "/api/upload": {
+      "post": {
+        "tags": [
+          "Photo check",
+          "Video check"
+        ],
+        "summary": "One photo or video frame as a JPEG data URL -> R2 url",
+        "description": "**Checked by:** None (upload or bookkeeping only)\n\nOne photo or video frame as a JPEG data URL.",
+        "operationId": "verifier_trial_upload_photo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UrlOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://eco-coin-verifier-trial.vercel.app",
+            "description": "Verifier trial (Vercel)"
+          }
+        ],
+        "x-checked-by": "None (upload or bookkeeping only)"
+      }
+    },
+    "/api/video-upload": {
+      "post": {
+        "tags": [
+          "Video check",
+          "Recital check"
+        ],
+        "summary": "Direct multipart video upload to R2. action=start (201) -> PUT parts -> complete -> { url }; or abort",
+        "description": "**Checked by:** None (upload or bookkeeping only)\n\nDirect multipart video upload to R2 (action=start | complete | abort; mp4, mov, webm; 200 MB max).",
+        "operationId": "verifier_trial_video_upload",
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "start",
+                "complete",
+                "abort"
+              ],
+              "type": "string",
+              "title": "Action"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/verifier_trial__VideoStartIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/verifier_trial__VideoCompleteIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/VideoAbortIn"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/verifier_trial__VideoStartOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UrlOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/verifier_trial__AbortedOut"
+                    }
+                  ],
+                  "title": "Response Verifier Trial Video Upload"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in but not allowed (not an admin, or not your file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Wrong file type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "https://eco-coin-verifier-trial.vercel.app",
+            "description": "Verifier trial (Vercel)"
+          }
+        ],
+        "x-checked-by": "None (upload or bookkeeping only)"
+      }
+    },
+    "/api/submit": {
+      "post": {
+        "tags": [
+          "Photo check",
+          "Video check",
+          "Recital check",
+          "Resubmission"
+        ],
+        "summary": "Submit and wait up to 60 s for the verdict (recitation returns status=checking at once)",
+        "description": "**Checked by:** Cerebras\n\nLLM check, waiting up to 60 s for the verdict. A recitation option returns `checking` at once (no Cerebras). Same body again = stored result (200); 20 new checks per hour per user.",
+        "operationId": "verifier_trial_submit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifierStatus"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Same submission sent again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifierStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (already exists, already published, already decided)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://eco-coin-verifier-trial.vercel.app",
+            "description": "Verifier trial (Vercel)"
+          }
+        ],
+        "x-checked-by": "Cerebras"
+      }
+    },
+    "/api/status": {
+      "get": {
+        "tags": [
+          "Photo check",
+          "Video check",
+          "Recital check",
+          "Resubmission"
+        ],
+        "summary": "Re-read the caller's own submission; poll while status=checking",
+        "description": "**Checked by:** Cerebras\n\nRe-read a submission; poll every minute for a recital. Re-runs a stalled LLM check.",
+        "operationId": "verifier_trial_status",
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Eventid"
+            }
+          },
+          {
+            "name": "participationId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Participationid"
+            }
+          },
+          {
+            "name": "seqNum",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Seqnum"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "v1 or v2",
+              "examples": [
+                "v2"
+              ],
+              "default": "v1",
+              "title": "Version"
+            },
+            "description": "v1 or v2"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifierStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "https://eco-coin-verifier-trial.vercel.app",
+            "description": "Verifier trial (Vercel)"
+          }
+        ],
+        "x-checked-by": "Cerebras"
+      }
+    },
+    "/api/v1/recitations/worker/claim": {
+      "post": {
+        "tags": [
+          "Recital check"
+        ],
+        "summary": "Next recitation to check, oldest first (null when empty)",
+        "description": "**Checked by:** Hetzner CPU worker (speech-to-text, no Cerebras)\n\nWorker only (Bearer RECITATION_WORKER_SECRET): next recital, oldest first, with a 6-hour signed video link. A claim is held for 30 min.",
+        "operationId": "verifier_trial_worker_claim",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerClaimOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "RecitationWorkerSecret": []
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://eco-coin-verifier-trial.vercel.app",
+            "description": "Verifier trial (Vercel)"
+          }
+        ],
+        "x-checked-by": "Hetzner CPU worker (speech-to-text, no Cerebras)"
+      }
+    },
+    "/api/v1/recitations/worker/{id}/result": {
+      "post": {
+        "tags": [
+          "Recital check"
+        ],
+        "summary": "Report the worker's result; 409 if the claim expired or it was already decided",
+        "description": "**Checked by:** Hetzner CPU worker (speech-to-text, no Cerebras)\n\nWorker only: per-stanza results, order, sound print and gaze. PASS at 70% or more of the 29 stanzas heard in order, FAIL under 40%, else UNCERTAIN. `retry` re-queues; UNCERTAIN after 3 tries.",
+        "operationId": "verifier_trial_worker_result",
+        "security": [
+          {
+            "RecitationWorkerSecret": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerResultIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (already exists, already published, already decided)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "https://eco-coin-verifier-trial.vercel.app",
+            "description": "Verifier trial (Vercel)"
+          }
+        ],
+        "x-checked-by": "Hetzner CPU worker (speech-to-text, no Cerebras)"
+      }
+    },
+    "/api/help-report": {
+      "post": {
+        "tags": [
+          "Help chat (also Cerebras)"
+        ],
+        "summary": "Admin: Help Chat report for a date range (proxied to Hetzner with HELP_REPORT_SECRET). Body = help_chat.Report",
+        "description": "**Checked by:** Cerebras\n\nIndirect: forwards to the Help Chat report, whose summary is written by Cerebras.",
+        "operationId": "verifier_trial_help_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HelpReportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in but not allowed (not an admin, or not your file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream (storage, Supabase, Help Chat server) failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://eco-coin-verifier-trial.vercel.app",
+            "description": "Verifier trial (Vercel)"
+          }
+        ],
+        "x-checked-by": "Cerebras"
+      }
+    },
+    "/api/help/chat": {
+      "post": {
+        "tags": [
+          "Help chat (also Cerebras)"
+        ],
+        "summary": "One chat turn (helper router + LLM with read-only tools); logged privately without IP",
+        "description": "**Checked by:** Cerebras\n\nEvery answer except the fixed in-app replies.",
+        "operationId": "help_chat_chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "EcoCoinJWT": []
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/help",
+            "description": "Help Chat (Hetzner)"
+          }
+        ],
+        "x-checked-by": "Cerebras"
+      }
+    },
+    "/api/help/report": {
+      "post": {
+        "tags": [
+          "Help chat (also Cerebras)"
+        ],
+        "summary": "Admin report over the question log (called by the verifier trial's /api/help-report)",
+        "description": "**Checked by:** Cerebras\n\nThe English and Hindi summary.",
+        "operationId": "help_chat_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HelpReportSecret": []
+          }
+        ],
+        "servers": [
+          {
+            "url": "https://upload.escache.org/ecocoin/help",
+            "description": "Help Chat (Hetzner)"
+          }
+        ],
+        "x-checked-by": "Cerebras"
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiErrorBody": {
+        "properties": {
+          "statusCode": {
+            "type": "integer",
+            "title": "Statuscode",
+            "examples": [
+              400
+            ]
+          },
+          "success": {
+            "type": "boolean",
+            "const": false,
+            "title": "Success",
+            "default": false
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "examples": [
+              "Some of the details sent were not valid"
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "statusCode",
+          "message"
+        ],
+        "title": "ApiErrorBody",
+        "description": "Every error from the Express API (global error handler in apps/api/src/app.ts).\n\nZod validation failures become 400 with the issue messages joined by '; '."
+      },
+      "AutoVerification": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "pending",
+              "checking"
+            ],
+            "title": "Decision"
+          },
+          "credited": {
+            "type": "integer",
+            "title": "Credited"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "decision",
+          "credited",
+          "message"
+        ],
+        "title": "AutoVerification"
+      },
+      "ChatIn": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Messages",
+            "description": "Last 10 kept; must end with a user message"
+          },
+          "screen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screen",
+            "description": "App screen the user is on"
+          },
+          "lang": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lang",
+            "examples": [
+              "en",
+              "hi",
+              "bn"
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "ChatIn"
+      },
+      "ChatMessage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Content"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ChatMessage"
+      },
+      "ChatOut": {
+        "properties": {
+          "reply": {
+            "type": "string",
+            "title": "Reply"
+          },
+          "helper": {
+            "type": "string",
+            "enum": [
+              "guide",
+              "rewards",
+              "account",
+              "status",
+              "general"
+            ],
+            "title": "Helper"
+          },
+          "tools_used": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tools Used"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "reply",
+          "helper",
+          "tools_used"
+        ],
+        "title": "ChatOut"
+      },
+      "CheckFinding": {
+        "properties": {
+          "checkId": {
+            "type": "string",
+            "title": "Checkid"
+          },
+          "checkVersion": {
+            "type": "string",
+            "title": "Checkversion"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "skipped",
+              "error"
+            ],
+            "title": "Outcome"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "checkId",
+          "checkVersion",
+          "outcome",
+          "detail"
+        ],
+        "title": "CheckFinding"
+      },
+      "CheckRow": {
+        "properties": {
+          "checkId": {
+            "type": "string",
+            "title": "Checkid",
+            "examples": [
+              "media.video",
+              "vision.identify",
+              "photo.similarity"
+            ]
+          },
+          "checkVersion": {
+            "type": "string",
+            "title": "Checkversion"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "onFail": {
+            "type": "string",
+            "enum": [
+              "block",
+              "flag"
+            ],
+            "title": "Onfail"
+          },
+          "finding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckFinding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "checkId",
+          "checkVersion",
+          "label",
+          "description",
+          "onFail"
+        ],
+        "title": "CheckRow"
+      },
+      "DayCount": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "questions": {
+            "type": "integer",
+            "title": "Questions"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "day",
+          "questions"
+        ],
+        "title": "DayCount"
+      },
+      "EnvelopeMeta": {
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Eventid"
+          },
+          "activityVersion": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Activityversion",
+            "description": "Must match the {version} being called",
+            "examples": [
+              "v2"
+            ]
+          },
+          "participationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Participationid"
+          },
+          "seqNum": {
+            "type": "integer",
+            "maximum": 999999.0,
+            "minimum": 1.0,
+            "title": "Seqnum",
+            "description": "Unique per user + event + participation"
+          },
+          "optionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Optionid"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "eventId",
+          "activityVersion",
+          "participationId",
+          "seqNum",
+          "optionId"
+        ],
+        "title": "EnvelopeMeta"
+      },
+      "Gaze": {
+        "properties": {
+          "facePct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facepct"
+          },
+          "awayPct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Awaypct"
+          },
+          "eyesClosedPct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eyesclosedpct"
+          },
+          "medianDownDeg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediandowndeg"
+          },
+          "stanzaGlancePct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stanzaglancepct"
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
+          },
+          "noFace": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noface"
+          },
+          "flag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flag",
+            "description": "Looked away often enough that a person should watch"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "Gaze"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HelpError": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "title": "Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "HelpError",
+        "description": "Error body of the Help Chat backend: `{ error }`."
+      },
+      "HelpReportIn": {
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "From"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "To"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "HelpReportIn"
+      },
+      "Location": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "title": "Lat"
+          },
+          "lng": {
+            "type": "number",
+            "title": "Lng"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "lat",
+          "lng"
+        ],
+        "title": "Location"
+      },
+      "MediaInfo": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "photo",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "durationSec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durationsec"
+          },
+          "frames": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frames"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "MediaInfo"
+      },
+      "MessageError": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "success": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "MessageError",
+        "description": "Error body of the Vercel verifier trial: `{ message }` (worker routes also add `success: false`)."
+      },
+      "NotAnswered": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "helper": {
+            "type": "string",
+            "title": "Helper"
+          },
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "at",
+          "question",
+          "helper",
+          "outcome"
+        ],
+        "title": "NotAnswered"
+      },
+      "Ok_AbortedOut_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/ecocoin_api__AbortedOut"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[AbortedOut]"
+      },
+      "Ok_PhotoUploadOut_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/PhotoUploadOut"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[PhotoUploadOut]"
+      },
+      "Ok_RoundCheckReport_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/RoundCheckReport"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[RoundCheckReport]"
+      },
+      "Ok_SubmissionThread_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/SubmissionThread"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[SubmissionThread]"
+      },
+      "Ok_SubmitRoundOut_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/SubmitRoundOut"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[SubmitRoundOut]"
+      },
+      "Ok_Union_SubmitAccepted__VerifierStatus__": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubmitAccepted"
+              },
+              {
+                "$ref": "#/components/schemas/VerifierStatus"
+              }
+            ],
+            "title": "Data"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[Union[SubmitAccepted, VerifierStatus]]"
+      },
+      "Ok_VerifierStatus_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/VerifierStatus"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[VerifierStatus]"
+      },
+      "Ok_VideoCompleteOut_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/VideoCompleteOut"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[VideoCompleteOut]"
+      },
+      "Ok_VideoStartOut_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/ecocoin_api__VideoStartOut"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[VideoStartOut]"
+      },
+      "PhotoIn": {
+        "properties": {
+          "dataUrl": {
+            "type": "string",
+            "pattern": "^data:image/jpeg;base64,",
+            "title": "Dataurl",
+            "description": "JPEG, 1.5 MB max after decoding"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "dataUrl"
+        ],
+        "title": "PhotoIn"
+      },
+      "PhotoUploadOut": {
+        "properties": {
+          "uploadUrl": {
+            "type": "string",
+            "title": "Uploadurl",
+            "description": "PUT the photo bytes here (one shot, Supabase Storage)"
+          },
+          "publicUrl": {
+            "type": "string",
+            "title": "Publicurl"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "bucket": {
+            "type": "string",
+            "title": "Bucket",
+            "default": "submissions"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "uploadUrl",
+          "publicUrl",
+          "path"
+        ],
+        "title": "PhotoUploadOut"
+      },
+      "Report": {
+        "properties": {
+          "from": {
+            "type": "string",
+            "title": "From"
+          },
+          "to": {
+            "type": "string",
+            "title": "To"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "per_day": {
+            "items": {
+              "$ref": "#/components/schemas/DayCount"
+            },
+            "type": "array",
+            "title": "Per Day"
+          },
+          "per_helper": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Per Helper"
+          },
+          "per_language": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Per Language"
+          },
+          "per_outcome": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Per Outcome",
+            "description": "answered | in_app | no_answer | fallback"
+          },
+          "top_questions": {
+            "items": {
+              "$ref": "#/components/schemas/TopQuestion"
+            },
+            "type": "array",
+            "title": "Top Questions"
+          },
+          "not_answered": {
+            "items": {
+              "$ref": "#/components/schemas/NotAnswered"
+            },
+            "type": "array",
+            "title": "Not Answered"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Summary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "total",
+          "per_day",
+          "per_helper",
+          "per_language",
+          "per_outcome",
+          "top_questions",
+          "not_answered"
+        ],
+        "title": "Report"
+      },
+      "ReportIn": {
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "From",
+            "description": "IST calendar day, inclusive"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "To",
+            "description": "IST calendar day, inclusive; range up to 92 days"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "ReportIn"
+      },
+      "RoundCheckReport": {
+        "properties": {
+          "recorded": {
+            "type": "boolean",
+            "title": "Recorded"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running",
+            "description": "True when checks are still running; poll again"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/CheckRow"
+            },
+            "type": "array",
+            "title": "Checks"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "recorded",
+          "checks"
+        ],
+        "title": "RoundCheckReport"
+      },
+      "RoundIn": {
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "title": "Accountid"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "accountId",
+          "data"
+        ],
+        "title": "RoundIn"
+      },
+      "ScreenLink": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "screen": {
+            "type": "string",
+            "title": "Screen"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "label",
+          "screen"
+        ],
+        "title": "ScreenLink"
+      },
+      "StanzaResult": {
+        "properties": {
+          "stanza": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Stanza",
+            "examples": [
+              "s01"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "borderline",
+              "error"
+            ],
+            "title": "Outcome"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "decoyMax": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decoymax"
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Detail"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "stanza",
+          "outcome",
+          "detail"
+        ],
+        "title": "StanzaResult"
+      },
+      "SubmissionData": {
+        "properties": {
+          "plantedOn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plantedon",
+            "examples": [
+              "2026-10-17"
+            ]
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Location"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "photoUrls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photourls",
+            "description": "Up to 3 photos or video frames (LLM check)"
+          },
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Videourl",
+            "description": "Required for a recitation option: the caller's own R2 upload, 15 min max"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "SubmissionData",
+        "description": "`data` is free-form on the server (record<string, unknown>); these are the keys the verifier reads."
+      },
+      "SubmissionEnvelope": {
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/EnvelopeMeta"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SubmissionData"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "SubmissionEnvelope"
+      },
+      "SubmissionRound": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "submittedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Submittedat"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data",
+            "description": "The household's form, e.g. photoUrl, videoUrl, latitude, longitude"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "APPROVED",
+              "REJECTED"
+            ],
+            "title": "Status"
+          },
+          "verifierResponse": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifierresponse"
+          },
+          "reviewedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewedat"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "NOT_A_TREE",
+                  "WRONG_TREE",
+                  "DEAD_OR_DYING",
+                  "PHOTO_UNCLEAR",
+                  "WRONG_LOCATION",
+                  "DUPLICATE",
+                  "NOT_A_REGISTRATION",
+                  "REGISTRATION_UNREADABLE",
+                  "DETAILS_MISMATCH",
+                  "NOT_WASTE_DISPOSAL",
+                  "OTHER"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "submittedAt",
+          "data",
+          "status"
+        ],
+        "title": "SubmissionRound"
+      },
+      "SubmissionThread": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "participationId": {
+            "type": "string",
+            "title": "Participationid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "APPROVED",
+              "REJECTED"
+            ],
+            "title": "Status"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/SubmissionRound"
+            },
+            "type": "array",
+            "title": "History"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat"
+          },
+          "user": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "participationId",
+          "name",
+          "status",
+          "history",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "SubmissionThread",
+        "description": "One `event_submissions` row: a named thread (one tree = one token) holding its rounds in `history`."
+      },
+      "SubmitAccepted": {
+        "properties": {
+          "created": {
+            "type": "boolean",
+            "const": true,
+            "title": "Created",
+            "default": true
+          },
+          "status": {
+            "type": "string",
+            "const": "checking",
+            "title": "Status",
+            "default": "checking"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "SubmitAccepted"
+      },
+      "SubmitRoundOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "participationId": {
+            "type": "string",
+            "title": "Participationid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "APPROVED",
+              "REJECTED"
+            ],
+            "title": "Status"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/SubmissionRound"
+            },
+            "type": "array",
+            "title": "History"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat"
+          },
+          "user": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutoVerification"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for activities with an automatic rule (waste disposal); null otherwise"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "participationId",
+          "name",
+          "status",
+          "history",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "SubmitRoundOut"
+      },
+      "Summary": {
+        "properties": {
+          "en": {
+            "type": "string",
+            "title": "En"
+          },
+          "hi": {
+            "type": "string",
+            "title": "Hi"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "en",
+          "hi"
+        ],
+        "title": "Summary"
+      },
+      "TopQuestion": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "helper": {
+            "type": "string",
+            "title": "Helper"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "question",
+          "count",
+          "helper"
+        ],
+        "title": "TopQuestion"
+      },
+      "UrlOut": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "UrlOut"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VerifierStatus": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "checking",
+              "checked"
+            ],
+            "title": "Status"
+          },
+          "submittedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Submittedat"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifierVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created",
+            "description": "Present on submit replies only"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "status",
+          "submittedAt"
+        ],
+        "title": "VerifierStatus"
+      },
+      "VerifierVerdict": {
+        "properties": {
+          "result": {
+            "type": "string",
+            "enum": [
+              "PASS",
+              "FAIL",
+              "UNCERTAIN"
+            ],
+            "title": "Result"
+          },
+          "score": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Score",
+            "description": "Recitation: share of the 29 stanzas heard"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Reasons"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "v2: plants counted, or stanzas heard; null when not asked"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings",
+            "description": "v2: answers to the admin's other instructions"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "examples": [
+              "qwen-3.8-27b",
+              "mms-fa-int8 recitation worker (Hetzner)"
+            ]
+          },
+          "promptSha256": {
+            "type": "string",
+            "title": "Promptsha256"
+          },
+          "optionSha256": {
+            "type": "string",
+            "title": "Optionsha256"
+          },
+          "historyKeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Historykeys",
+            "description": "R2 keys of the past PASSED rounds shown to the LLM (max 3)"
+          },
+          "rawOutputSha256": {
+            "type": "string",
+            "title": "Rawoutputsha256"
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checkedat"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "result",
+          "score",
+          "reasons",
+          "model",
+          "promptSha256",
+          "optionSha256",
+          "historyKeys",
+          "rawOutputSha256",
+          "checkedAt"
+        ],
+        "title": "VerifierVerdict"
+      },
+      "VideoAbortIn": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "uploadId": {
+            "type": "string",
+            "title": "Uploadid"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "key",
+          "uploadId"
+        ],
+        "title": "VideoAbortIn"
+      },
+      "VideoCompleteOut": {
+        "properties": {
+          "publicUrl": {
+            "type": "string",
+            "title": "Publicurl"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "publicUrl"
+        ],
+        "title": "VideoCompleteOut"
+      },
+      "WorkerClaimOut": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerJob"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when the queue is empty; a claim is held 30 min"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "WorkerClaimOut"
+      },
+      "WorkerClip": {
+        "properties": {
+          "stanza": {
+            "type": "string",
+            "title": "Stanza",
+            "description": "\"*\" in full-recital mode",
+            "examples": [
+              "*"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "6-hour signed R2 link"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "stanza",
+          "url"
+        ],
+        "title": "WorkerClip"
+      },
+      "WorkerJob": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tries": {
+            "type": "integer",
+            "title": "Tries"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "full"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode",
+            "default": "full"
+          },
+          "clips": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerClip"
+            },
+            "type": "array",
+            "title": "Clips"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "tries",
+          "clips"
+        ],
+        "title": "WorkerJob"
+      },
+      "WorkerResultEnvelope": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/WorkerResultOut"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "WorkerResultEnvelope"
+      },
+      "WorkerResultIn": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "review",
+              "failed",
+              "retry"
+            ],
+            "title": "Outcome",
+            "description": "retry: video unreadable; re-queued, UNCERTAIN after 3 tries"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/StanzaResult"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "inOrder": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inorder"
+          },
+          "audioPrint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200000,
+                "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audioprint",
+            "description": "base64 32-bit words, one per 50 ms (duplicate-recording check)"
+          },
+          "gaze": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gaze"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "outcome",
+          "results"
+        ],
+        "title": "WorkerResultIn"
+      },
+      "WorkerResultOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "PASS",
+              "FAIL",
+              "UNCERTAIN",
+              "checking"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "WorkerResultOut"
+      },
+      "ecocoin_api__AbortedOut": {
+        "properties": {
+          "aborted": {
+            "type": "boolean",
+            "title": "Aborted"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "aborted"
+        ],
+        "title": "AbortedOut"
+      },
+      "ecocoin_api__PartDone": {
+        "properties": {
+          "partNumber": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Partnumber"
+          },
+          "etag": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Etag"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "partNumber",
+          "etag"
+        ],
+        "title": "PartDone"
+      },
+      "ecocoin_api__PartUrl": {
+        "properties": {
+          "partNumber": {
+            "type": "integer",
+            "title": "Partnumber"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "partNumber",
+          "url"
+        ],
+        "title": "PartUrl"
+      },
+      "ecocoin_api__VideoCompleteIn": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "Must be inside videos/<your userId>/ (else 403)"
+          },
+          "uploadId": {
+            "type": "string",
+            "title": "Uploadid"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ecocoin_api__PartDone"
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "key",
+          "uploadId",
+          "parts"
+        ],
+        "title": "VideoCompleteIn"
+      },
+      "ecocoin_api__VideoStartIn": {
+        "properties": {
+          "ext": {
+            "type": "string",
+            "enum": [
+              "mp4",
+              "mov",
+              "3gp"
+            ],
+            "title": "Ext",
+            "default": "mp4"
+          },
+          "bytes": {
+            "type": "integer",
+            "maximum": 209715200.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Bytes"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "bytes"
+        ],
+        "title": "VideoStartIn"
+      },
+      "ecocoin_api__VideoStartOut": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "const": "r2",
+            "title": "Provider",
+            "default": "r2"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "examples": [
+              "videos/<userId>/1700000000000-abc123.mp4"
+            ]
+          },
+          "uploadId": {
+            "type": "string",
+            "title": "Uploadid"
+          },
+          "partSize": {
+            "type": "integer",
+            "title": "Partsize"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ecocoin_api__PartUrl"
+            },
+            "type": "array",
+            "title": "Parts"
+          },
+          "publicUrl": {
+            "type": "string",
+            "title": "Publicurl"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "key",
+          "uploadId",
+          "partSize",
+          "parts",
+          "publicUrl"
+        ],
+        "title": "VideoStartOut"
+      },
+      "verifier_trial__AbortedOut": {
+        "properties": {
+          "aborted": {
+            "type": "boolean",
+            "const": true,
+            "title": "Aborted",
+            "default": true
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "AbortedOut"
+      },
+      "verifier_trial__PartDone": {
+        "properties": {
+          "partNumber": {
+            "type": "integer",
+            "title": "Partnumber"
+          },
+          "etag": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Etag"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "partNumber",
+          "etag"
+        ],
+        "title": "PartDone"
+      },
+      "verifier_trial__PartUrl": {
+        "properties": {
+          "partNumber": {
+            "type": "integer",
+            "title": "Partnumber"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Presigned R2 PUT, valid 1 h; keep the ETag response header"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "partNumber",
+          "url"
+        ],
+        "title": "PartUrl"
+      },
+      "verifier_trial__VideoCompleteIn": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "Must be inside the caller's own folder (else 403)"
+          },
+          "uploadId": {
+            "type": "string",
+            "title": "Uploadid"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/verifier_trial__PartDone"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "key",
+          "uploadId",
+          "parts"
+        ],
+        "title": "VideoCompleteIn"
+      },
+      "verifier_trial__VideoStartIn": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "video/mp4",
+              "video/quicktime",
+              "video/webm"
+            ],
+            "title": "Type"
+          },
+          "bytes": {
+            "type": "integer",
+            "maximum": 209715200.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Bytes"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "type",
+          "bytes"
+        ],
+        "title": "VideoStartIn"
+      },
+      "verifier_trial__VideoStartOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "examples": [
+              "verifier-trial/videos/<user>/2026-11-13/<uuid>.mp4"
+            ]
+          },
+          "uploadId": {
+            "type": "string",
+            "title": "Uploadid"
+          },
+          "partSize": {
+            "type": "integer",
+            "title": "Partsize",
+            "default": 10485760
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/verifier_trial__PartUrl"
+            },
+            "type": "array",
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "key",
+          "uploadId",
+          "parts"
+        ],
+        "title": "VideoStartOut"
+      }
+    },
+    "securitySchemes": {
+      "JWT": {
+        "type": "http",
+        "description": "JWT from POST /auth/signin",
+        "scheme": "bearer"
+      },
+      "TrialSession": {
+        "type": "apiKey",
+        "description": "Set by POST /api/login",
+        "in": "cookie",
+        "name": "vt_session"
+      },
+      "RecitationWorkerSecret": {
+        "type": "http",
+        "description": "RECITATION_WORKER_SECRET",
+        "scheme": "bearer"
+      },
+      "EcoCoinJWT": {
+        "type": "http",
+        "description": "Optional eco-coin JWT; passed to read-only account tools",
+        "scheme": "bearer"
+      },
+      "HelpReportSecret": {
+        "type": "apiKey",
+        "description": "HELP_REPORT_SECRET (24+ chars). Server-to-server only",
+        "in": "header",
+        "name": "X-Report-Secret"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Photo check",
+      "description": "Upload a photo, submit it, read the verdict (Cerebras)."
+    },
+    {
+      "name": "Video check",
+      "description": "Upload a video in parts to R2, submit it with frames (Cerebras judges the frames)."
+    },
+    {
+      "name": "Recital check",
+      "description": "Paani Baawni: upload the whole recital, submit, the Hetzner worker checks it on CPU."
+    },
+    {
+      "name": "Resubmission",
+      "description": "Repeat or correct a submission."
+    },
+    {
+      "name": "Help chat (also Cerebras)",
+      "description": "Not a check, but also calls Cerebras."
+    }
+  ]
+}

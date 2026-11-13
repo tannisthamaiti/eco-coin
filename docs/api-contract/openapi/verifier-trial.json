@@ -1,0 +1,2526 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Eco-coin verifier trial (Vercel)",
+    "description": "Verifier trial on Vercel: apps/verifier-trial, branch verifier-r2 (1345b6b).\n\nBase URL: https://eco-coin-verifier-trial.vercel.app\n\nThis is the LIVE verifier (Tannistha, 2026-10-17: the verifier stays on Vercel).\nIt also hosts the Paani Baawni recitation queue that the Hetzner CPU worker\npulls from, and proxies the Help Chat.\n\nAuth:\n- Users/admins: HttpOnly cookie `vt_session` (12 h) set by POST /api/login.\n  Accounts come from a Vercel env (setup-trial-accounts.sh). Roles: admin, user.\n- Recitation worker: `Authorization: Bearer <RECITATION_WORKER_SECRET>` (32+ chars).\n\nErrors are `{ \"message\": \"plain sentence\" }`. Users get 20 new checks per hour\n(admins exempt).\n",
+    "version": "2026-11-13"
+  },
+  "servers": [
+    {
+      "url": "https://eco-coin-verifier-trial.vercel.app"
+    }
+  ],
+  "paths": {
+    "/api/login": {
+      "get": {
+        "tags": [
+          "Login"
+        ],
+        "summary": "Who is logged in",
+        "operationId": "whoami_api_login_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Login"
+        ],
+        "summary": "Log in (sets vt_session), or `?action=logout` (returns { ok: true })",
+        "operationId": "login_route_api_login_post",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "logout",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LoginIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Session"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OkTrue"
+                    }
+                  ],
+                  "title": "Response Login Route Api Login Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/event": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Without `event`: list of events. With `event`: that event (draft or published)",
+        "operationId": "get_event_api_event_get",
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "v1 or v2",
+              "examples": [
+                "v2"
+              ],
+              "default": "v1",
+              "title": "Version"
+            },
+            "description": "v1 or v2"
+          },
+          {
+            "name": "event",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EventList"
+                    },
+                    {
+                      "$ref": "#/components/schemas/VerifierEvent"
+                    }
+                  ],
+                  "title": "Response Get Event Api Event Get"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Admin: save the draft options (409 if published)",
+        "operationId": "save_event_api_event_put",
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "v1 or v2",
+              "examples": [
+                "v2"
+              ],
+              "default": "v1",
+              "title": "Version"
+            },
+            "description": "v1 or v2"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveEventIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifierEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in but not allowed (not an admin, or not your file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (already exists, already published, already decided)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Admin: publish (action=publish) and lock the options",
+        "operationId": "publish_event_api_event_post",
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "v1 or v2",
+              "examples": [
+                "v2"
+              ],
+              "default": "v1",
+              "title": "Version"
+            },
+            "description": "v1 or v2"
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "const": "publish",
+              "type": "string",
+              "title": "Action"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifierEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in but not allowed (not an admin, or not your file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (already exists, already published, already decided)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/upload": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "One photo or video frame as a JPEG data URL -> R2 url",
+        "operationId": "upload_photo_api_upload_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UrlOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ]
+      }
+    },
+    "/api/video-upload": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Direct multipart video upload to R2. action=start (201) -> PUT parts -> complete -> { url }; or abort",
+        "operationId": "video_upload_api_video_upload_post",
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "start",
+                "complete",
+                "abort"
+              ],
+              "type": "string",
+              "title": "Action"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/VideoStartIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/VideoCompleteIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/VideoAbortIn"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VideoStartOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UrlOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AbortedOut"
+                    }
+                  ],
+                  "title": "Response Video Upload Api Video Upload Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in but not allowed (not an admin, or not your file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Wrong file type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/submit": {
+      "post": {
+        "tags": [
+          "Submissions"
+        ],
+        "summary": "Submit and wait up to 60 s for the verdict (recitation returns status=checking at once)",
+        "operationId": "submit_api_submit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifierStatus"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Same submission sent again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifierStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (already exists, already published, already decided)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ]
+      }
+    },
+    "/api/status": {
+      "get": {
+        "tags": [
+          "Submissions"
+        ],
+        "summary": "Re-read the caller's own submission; poll while status=checking",
+        "operationId": "status_api_status_get",
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Eventid"
+            }
+          },
+          {
+            "name": "participationId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Participationid"
+            }
+          },
+          {
+            "name": "seqNum",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Seqnum"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "v1 or v2",
+              "examples": [
+                "v2"
+              ],
+              "default": "v1",
+              "title": "Version"
+            },
+            "description": "v1 or v2"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifierStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/help-report": {
+      "post": {
+        "tags": [
+          "Help chat"
+        ],
+        "summary": "Admin: Help Chat report for a date range (proxied to Hetzner with HELP_REPORT_SECRET). Body = help_chat.Report",
+        "operationId": "help_report_api_help_report_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HelpReportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in but not allowed (not an admin, or not your file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream (storage, Supabase, Help Chat server) failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TrialSession": []
+          }
+        ]
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "Ops"
+        ],
+        "summary": "Public: which settings are present (never values)",
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recitations/worker/claim": {
+      "post": {
+        "tags": [
+          "Recitation worker (Hetzner -> Vercel)"
+        ],
+        "summary": "Next recitation to check, oldest first (null when empty)",
+        "operationId": "worker_claim_api_v1_recitations_worker_claim_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerClaimOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "RecitationWorkerSecret": []
+          }
+        ]
+      }
+    },
+    "/api/v1/recitations/worker/{id}/result": {
+      "post": {
+        "tags": [
+          "Recitation worker (Hetzner -> Vercel)"
+        ],
+        "summary": "Report the worker's result; 409 if the claim expired or it was already decided",
+        "operationId": "worker_result_api_v1_recitations_worker__id__result_post",
+        "security": [
+          {
+            "RecitationWorkerSecret": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerResultIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (already exists, already published, already decided)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AbortedOut": {
+        "properties": {
+          "aborted": {
+            "type": "boolean",
+            "const": true,
+            "title": "Aborted",
+            "default": true
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "AbortedOut"
+      },
+      "EnvelopeMeta": {
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Eventid"
+          },
+          "activityVersion": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Activityversion",
+            "description": "Must match the {version} being called",
+            "examples": [
+              "v2"
+            ]
+          },
+          "participationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Participationid"
+          },
+          "seqNum": {
+            "type": "integer",
+            "maximum": 999999.0,
+            "minimum": 1.0,
+            "title": "Seqnum",
+            "description": "Unique per user + event + participation"
+          },
+          "optionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Optionid"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "eventId",
+          "activityVersion",
+          "participationId",
+          "seqNum",
+          "optionId"
+        ],
+        "title": "EnvelopeMeta"
+      },
+      "EventList": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EventListItem"
+            },
+            "type": "array",
+            "title": "Events",
+            "description": "Newest first; users see published only, admins also drafts"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "title": "EventList"
+      },
+      "EventListItem": {
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "title": "Eventid"
+          },
+          "publishedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publishedat"
+          },
+          "savedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Savedat"
+          },
+          "options": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Options",
+            "description": "[{ id, label: { en, hi } }]"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "eventId",
+          "savedAt",
+          "options"
+        ],
+        "title": "EventListItem"
+      },
+      "EventOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Id"
+          },
+          "label": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 10,
+            "title": "Description"
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "llm",
+              "recitation"
+            ],
+            "title": "Check",
+            "description": "llm: photos/frames checked now. recitation: whole Paani Baawni video checked on Hetzner within 24 h",
+            "default": "llm"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "description"
+        ],
+        "title": "EventOption",
+        "description": "One drive option. In v2, `description` is the admin's instructions for the LLM."
+      },
+      "Gaze": {
+        "properties": {
+          "facePct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facepct"
+          },
+          "awayPct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Awaypct"
+          },
+          "eyesClosedPct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eyesclosedpct"
+          },
+          "medianDownDeg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediandowndeg"
+          },
+          "stanzaGlancePct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stanzaglancepct"
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
+          },
+          "noFace": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noface"
+          },
+          "flag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flag",
+            "description": "Looked away often enough that a person should watch"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "Gaze"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Health": {
+        "properties": {
+          "storage": {
+            "type": "boolean",
+            "title": "Storage"
+          },
+          "llm": {
+            "type": "boolean",
+            "title": "Llm"
+          },
+          "index": {
+            "type": "string",
+            "title": "Index",
+            "description": "Which index backend is configured, or none"
+          },
+          "login": {
+            "type": "boolean",
+            "title": "Login"
+          },
+          "similarity": {
+            "type": "boolean",
+            "title": "Similarity"
+          },
+          "prefix": {
+            "type": "string",
+            "title": "Prefix",
+            "examples": [
+              "verifier-trial/"
+            ]
+          },
+          "helpReport": {
+            "type": "boolean",
+            "title": "Helpreport"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "storage",
+          "llm",
+          "index",
+          "login",
+          "similarity",
+          "prefix",
+          "helpReport"
+        ],
+        "title": "Health"
+      },
+      "HelpReportIn": {
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "From"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "To"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "HelpReportIn"
+      },
+      "Label": {
+        "properties": {
+          "en": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "En"
+          },
+          "hi": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Hi",
+            "default": ""
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "en"
+        ],
+        "title": "Label"
+      },
+      "Location": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "title": "Lat"
+          },
+          "lng": {
+            "type": "number",
+            "title": "Lng"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "lat",
+          "lng"
+        ],
+        "title": "Location"
+      },
+      "LoginIn": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "LoginIn"
+      },
+      "MediaInfo": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "photo",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "durationSec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durationsec"
+          },
+          "frames": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frames"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "MediaInfo"
+      },
+      "MessageError": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "success": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "MessageError",
+        "description": "Error body of the Vercel verifier trial: `{ message }` (worker routes also add `success: false`)."
+      },
+      "OkTrue": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok",
+            "default": true
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "OkTrue"
+      },
+      "PartDone": {
+        "properties": {
+          "partNumber": {
+            "type": "integer",
+            "title": "Partnumber"
+          },
+          "etag": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Etag"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "partNumber",
+          "etag"
+        ],
+        "title": "PartDone"
+      },
+      "PartUrl": {
+        "properties": {
+          "partNumber": {
+            "type": "integer",
+            "title": "Partnumber"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Presigned R2 PUT, valid 1 h; keep the ETag response header"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "partNumber",
+          "url"
+        ],
+        "title": "PartUrl"
+      },
+      "PhotoIn": {
+        "properties": {
+          "dataUrl": {
+            "type": "string",
+            "pattern": "^data:image/jpeg;base64,",
+            "title": "Dataurl",
+            "description": "JPEG, 1.5 MB max after decoding"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "dataUrl"
+        ],
+        "title": "PhotoIn"
+      },
+      "SaveEventIn": {
+        "properties": {
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/EventOption"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Options"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "options"
+        ],
+        "title": "SaveEventIn"
+      },
+      "Session": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "user"
+            ],
+            "title": "Role"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "username",
+          "role"
+        ],
+        "title": "Session"
+      },
+      "StanzaResult": {
+        "properties": {
+          "stanza": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Stanza",
+            "examples": [
+              "s01"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "borderline",
+              "error"
+            ],
+            "title": "Outcome"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "decoyMax": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decoymax"
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Detail"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "stanza",
+          "outcome",
+          "detail"
+        ],
+        "title": "StanzaResult"
+      },
+      "SubmissionData": {
+        "properties": {
+          "plantedOn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plantedon",
+            "examples": [
+              "2026-10-17"
+            ]
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Location"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "photoUrls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photourls",
+            "description": "Up to 3 photos or video frames (LLM check)"
+          },
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Videourl",
+            "description": "Required for a recitation option: the caller's own R2 upload, 15 min max"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "SubmissionData",
+        "description": "`data` is free-form on the server (record<string, unknown>); these are the keys the verifier reads."
+      },
+      "SubmissionEnvelope": {
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/EnvelopeMeta"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SubmissionData"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "SubmissionEnvelope"
+      },
+      "UrlOut": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "UrlOut"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VerifierEvent": {
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "title": "Eventid"
+          },
+          "template": {
+            "type": "string",
+            "title": "Template",
+            "examples": [
+              "tree_plantation"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "examples": [
+              "v2"
+            ]
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/EventOption"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "savedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Savedat"
+          },
+          "publishedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publishedat"
+          },
+          "optionsSha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionssha256"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "eventId",
+          "template",
+          "version",
+          "options",
+          "savedAt"
+        ],
+        "title": "VerifierEvent"
+      },
+      "VerifierStatus": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "checking",
+              "checked"
+            ],
+            "title": "Status"
+          },
+          "submittedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Submittedat"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifierVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created",
+            "description": "Present on submit replies only"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "status",
+          "submittedAt"
+        ],
+        "title": "VerifierStatus"
+      },
+      "VerifierVerdict": {
+        "properties": {
+          "result": {
+            "type": "string",
+            "enum": [
+              "PASS",
+              "FAIL",
+              "UNCERTAIN"
+            ],
+            "title": "Result"
+          },
+          "score": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Score",
+            "description": "Recitation: share of the 29 stanzas heard"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Reasons"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "v2: plants counted, or stanzas heard; null when not asked"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings",
+            "description": "v2: answers to the admin's other instructions"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "examples": [
+              "qwen-3.8-27b",
+              "mms-fa-int8 recitation worker (Hetzner)"
+            ]
+          },
+          "promptSha256": {
+            "type": "string",
+            "title": "Promptsha256"
+          },
+          "optionSha256": {
+            "type": "string",
+            "title": "Optionsha256"
+          },
+          "historyKeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Historykeys",
+            "description": "R2 keys of the past PASSED rounds shown to the LLM (max 3)"
+          },
+          "rawOutputSha256": {
+            "type": "string",
+            "title": "Rawoutputsha256"
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checkedat"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "result",
+          "score",
+          "reasons",
+          "model",
+          "promptSha256",
+          "optionSha256",
+          "historyKeys",
+          "rawOutputSha256",
+          "checkedAt"
+        ],
+        "title": "VerifierVerdict"
+      },
+      "VideoAbortIn": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "uploadId": {
+            "type": "string",
+            "title": "Uploadid"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "key",
+          "uploadId"
+        ],
+        "title": "VideoAbortIn"
+      },
+      "VideoCompleteIn": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "Must be inside the caller's own folder (else 403)"
+          },
+          "uploadId": {
+            "type": "string",
+            "title": "Uploadid"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/PartDone"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "key",
+          "uploadId",
+          "parts"
+        ],
+        "title": "VideoCompleteIn"
+      },
+      "VideoStartIn": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "video/mp4",
+              "video/quicktime",
+              "video/webm"
+            ],
+            "title": "Type"
+          },
+          "bytes": {
+            "type": "integer",
+            "maximum": 209715200.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Bytes"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "type",
+          "bytes"
+        ],
+        "title": "VideoStartIn"
+      },
+      "VideoStartOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "examples": [
+              "verifier-trial/videos/<user>/2026-11-13/<uuid>.mp4"
+            ]
+          },
+          "uploadId": {
+            "type": "string",
+            "title": "Uploadid"
+          },
+          "partSize": {
+            "type": "integer",
+            "title": "Partsize",
+            "default": 10485760
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/PartUrl"
+            },
+            "type": "array",
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "key",
+          "uploadId",
+          "parts"
+        ],
+        "title": "VideoStartOut"
+      },
+      "WorkerClaimOut": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerJob"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when the queue is empty; a claim is held 30 min"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "WorkerClaimOut"
+      },
+      "WorkerClip": {
+        "properties": {
+          "stanza": {
+            "type": "string",
+            "title": "Stanza",
+            "description": "\"*\" in full-recital mode",
+            "examples": [
+              "*"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "6-hour signed R2 link"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "stanza",
+          "url"
+        ],
+        "title": "WorkerClip"
+      },
+      "WorkerJob": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tries": {
+            "type": "integer",
+            "title": "Tries"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "full"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode",
+            "default": "full"
+          },
+          "clips": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerClip"
+            },
+            "type": "array",
+            "title": "Clips"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "tries",
+          "clips"
+        ],
+        "title": "WorkerJob"
+      },
+      "WorkerResultEnvelope": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/WorkerResultOut"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "WorkerResultEnvelope"
+      },
+      "WorkerResultIn": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "review",
+              "failed",
+              "retry"
+            ],
+            "title": "Outcome",
+            "description": "retry: video unreadable; re-queued, UNCERTAIN after 3 tries"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/StanzaResult"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "inOrder": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inorder"
+          },
+          "audioPrint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200000,
+                "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audioprint",
+            "description": "base64 32-bit words, one per 50 ms (duplicate-recording check)"
+          },
+          "gaze": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gaze"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "outcome",
+          "results"
+        ],
+        "title": "WorkerResultIn"
+      },
+      "WorkerResultOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "PASS",
+              "FAIL",
+              "UNCERTAIN",
+              "checking"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "WorkerResultOut"
+      }
+    },
+    "securitySchemes": {
+      "TrialSession": {
+        "type": "apiKey",
+        "description": "Set by POST /api/login",
+        "in": "cookie",
+        "name": "vt_session"
+      },
+      "RecitationWorkerSecret": {
+        "type": "http",
+        "description": "RECITATION_WORKER_SECRET",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

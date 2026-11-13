@@ -1,0 +1,640 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Eco-coin Help Chat (Hetzner)",
+    "description": "Help Chat backend: apps/help-chat (Hono), branch help-chat (a8caf11), on Hetzner.\n\nBase URL: https://upload.escache.org/ecocoin/help   (pm2 `ecocoin-help`, 127.0.0.1:3010)\nThe verifier trial reaches /api/help/chat through a same-origin Vercel rewrite.\n\nNo sign-in. Rate limit: 30 questions per hour per IP (RATE_LIMIT_PER_HOUR).\nCORS: ALLOWED_ORIGINS plus localhost. Errors are `{ \"error\": \"...\" }`.\n",
+    "version": "2026-11-13"
+  },
+  "servers": [
+    {
+      "url": "https://upload.escache.org/ecocoin/help"
+    },
+    {
+      "url": "http://127.0.0.1:3010"
+    }
+  ],
+  "paths": {
+    "/api/help/health": {
+      "get": {
+        "tags": [
+          "Help chat"
+        ],
+        "summary": "Health",
+        "operationId": "health_api_help_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/help/chat": {
+      "post": {
+        "tags": [
+          "Help chat"
+        ],
+        "summary": "One chat turn (helper router + LLM with read-only tools); logged privately without IP",
+        "operationId": "chat_api_help_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "EcoCoinJWT": []
+          }
+        ]
+      }
+    },
+    "/api/help/report": {
+      "post": {
+        "tags": [
+          "Help chat"
+        ],
+        "summary": "Admin report over the question log (called by the verifier trial's /api/help-report)",
+        "operationId": "report_api_help_report_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the token/secret is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not set up on this server (missing env/secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HelpReportSecret": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ChatIn": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Messages",
+            "description": "Last 10 kept; must end with a user message"
+          },
+          "screen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screen",
+            "description": "App screen the user is on"
+          },
+          "lang": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lang",
+            "examples": [
+              "en",
+              "hi",
+              "bn"
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "ChatIn"
+      },
+      "ChatMessage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Content"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ChatMessage"
+      },
+      "ChatOut": {
+        "properties": {
+          "reply": {
+            "type": "string",
+            "title": "Reply"
+          },
+          "helper": {
+            "type": "string",
+            "enum": [
+              "guide",
+              "rewards",
+              "account",
+              "status",
+              "general"
+            ],
+            "title": "Helper"
+          },
+          "tools_used": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tools Used"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "reply",
+          "helper",
+          "tools_used"
+        ],
+        "title": "ChatOut"
+      },
+      "DayCount": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "questions": {
+            "type": "integer",
+            "title": "Questions"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "day",
+          "questions"
+        ],
+        "title": "DayCount"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthOut": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "examples": [
+              "gpt-oss-120b"
+            ]
+          },
+          "llm_configured": {
+            "type": "boolean",
+            "title": "Llm Configured"
+          },
+          "help_pages": {
+            "type": "integer",
+            "title": "Help Pages"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "ok",
+          "model",
+          "llm_configured",
+          "help_pages"
+        ],
+        "title": "HealthOut"
+      },
+      "HelpError": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "title": "Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "HelpError",
+        "description": "Error body of the Help Chat backend: `{ error }`."
+      },
+      "NotAnswered": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "helper": {
+            "type": "string",
+            "title": "Helper"
+          },
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "at",
+          "question",
+          "helper",
+          "outcome"
+        ],
+        "title": "NotAnswered"
+      },
+      "Report": {
+        "properties": {
+          "from": {
+            "type": "string",
+            "title": "From"
+          },
+          "to": {
+            "type": "string",
+            "title": "To"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "per_day": {
+            "items": {
+              "$ref": "#/components/schemas/DayCount"
+            },
+            "type": "array",
+            "title": "Per Day"
+          },
+          "per_helper": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Per Helper"
+          },
+          "per_language": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Per Language"
+          },
+          "per_outcome": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Per Outcome",
+            "description": "answered | in_app | no_answer | fallback"
+          },
+          "top_questions": {
+            "items": {
+              "$ref": "#/components/schemas/TopQuestion"
+            },
+            "type": "array",
+            "title": "Top Questions"
+          },
+          "not_answered": {
+            "items": {
+              "$ref": "#/components/schemas/NotAnswered"
+            },
+            "type": "array",
+            "title": "Not Answered"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Summary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "total",
+          "per_day",
+          "per_helper",
+          "per_language",
+          "per_outcome",
+          "top_questions",
+          "not_answered"
+        ],
+        "title": "Report"
+      },
+      "ReportIn": {
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "From",
+            "description": "IST calendar day, inclusive"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "To",
+            "description": "IST calendar day, inclusive; range up to 92 days"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "ReportIn"
+      },
+      "ScreenLink": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "screen": {
+            "type": "string",
+            "title": "Screen"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "label",
+          "screen"
+        ],
+        "title": "ScreenLink"
+      },
+      "Summary": {
+        "properties": {
+          "en": {
+            "type": "string",
+            "title": "En"
+          },
+          "hi": {
+            "type": "string",
+            "title": "Hi"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "en",
+          "hi"
+        ],
+        "title": "Summary"
+      },
+      "TopQuestion": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "helper": {
+            "type": "string",
+            "title": "Helper"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "question",
+          "count",
+          "helper"
+        ],
+        "title": "TopQuestion"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    },
+    "securitySchemes": {
+      "EcoCoinJWT": {
+        "type": "http",
+        "description": "Optional eco-coin JWT; passed to read-only account tools",
+        "scheme": "bearer"
+      },
+      "HelpReportSecret": {
+        "type": "apiKey",
+        "description": "HELP_REPORT_SECRET (24+ chars). Server-to-server only",
+        "in": "header",
+        "name": "X-Report-Secret"
+      }
+    }
+  }
+}
