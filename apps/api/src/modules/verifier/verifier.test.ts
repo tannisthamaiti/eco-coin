@@ -384,6 +384,24 @@ describe("one upload for tree and recitation: a recitation video with no sound",
     ]);
   });
 
+  const noise = (heard: number) => Array.from({ length: 29 }, (_, i) => ({
+    stanza: `s${i + 1}`, outcome: (i < heard ? "pass" : "fail") as "pass" | "fail", detail: "x" }));
+
+  test("a tree video with only background noise is checked as the tree option too", async () => {
+    const { v, calls, job } = await withOptions([paani, tree]);
+    expect(await v.finishRecitation(job.id, { outcome: "failed", results: noise(0), inOrder: false })).toEqual({ status: "PASS" });
+    expect(calls).toHaveLength(1);
+    expect((await status(v)).verdict!.reasons[0])
+      .toBe('No Paani Baawni recitation could be heard in this video, so it was checked as "Tree planting" instead of a recitation.');
+  });
+
+  test("a weak recitation (some stanzas heard) stays a recitation FAIL", async () => {
+    const { v, calls, job } = await withOptions([paani, tree]);
+    expect(await v.finishRecitation(job.id, { outcome: "failed", results: noise(8), inOrder: true })).toEqual({ status: "FAIL" });
+    expect(calls).toHaveLength(0);
+    expect((await status(v)).verdict!.reasons[0]).toBe("8 of 29 stanzas were heard in the recording.");
+  });
+
   test("with two tree options it asks which activity was meant instead of guessing", async () => {
     const { v, calls, job } = await withOptions([paani, tree, { ...tree, id: "mango", label: { en: "Mango", hi: "" } }]);
     expect(await v.finishRecitation(job.id, { outcome: "failed", results: [], error: "NO_AUDIO: x" })).toEqual({ status: "FAIL" });

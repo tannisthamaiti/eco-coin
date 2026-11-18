@@ -71,6 +71,8 @@ type ExternalJob = {
 };
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** A failed recital with fewer than this share of stanzas even possibly heard is treated as "no recitation in it". */
+const NOTHING_HEARD_SHARE = 0.1;
 const pad = (n: number) => String(n).padStart(6, "0");
 
 type Stored = { envelope: SubmissionEnvelope; payloadSha256: string; submittedAt: string; userId: string; template: string; version: string };
@@ -469,8 +471,12 @@ export function createVerifier(deps: VerifierDeps) {
 
     // No sound track at all: retrying cannot help, and it is most likely a video
     // for another option of the same event (a tree video sent as a recitation).
-    if (isNoAudio(data.error)) {
-      await decideNoAudio(p, stored, job);
+    // Sound, but no recitation in it (a tree video with wind or traffic): fewer than
+    // NOTHING_HEARD_SHARE of the stanzas even possibly heard. Handled the same way.
+    const maybeHeard = data.results.filter((r) => r.outcome === "pass" || r.outcome === "borderline").length;
+    const nothingHeard = data.outcome === "failed" && data.results.length > 0 && maybeHeard / data.results.length < NOTHING_HEARD_SHARE;
+    if (isNoAudio(data.error) || nothingHeard) {
+      await decideNoAudio(p, stored, job, nothingHeard && !isNoAudio(data.error) ? "noRecitation" : "noSound");
       await dropFromQueue(id);
       return { status: (await readJson<VerifierVerdict>(p.verdict))?.result ?? "checking" };
     }
@@ -537,7 +543,8 @@ export function createVerifier(deps: VerifierDeps) {
    * against that option instead, with a note saying so. Otherwise it fails with a
    * reason the participant can act on.
    */
-  async function decideNoAudio(p: ReturnType<typeof paths>, stored: Stored, job: ExternalJob) {
+  async function decideNoAudio(p: ReturnType<typeof paths>, stored: Stored, job: ExternalJob, kind: "noSound" | "noRecitation") {
+    const what = kind === "noSound" ? "This video has no sound" : "No Paani Baawni recitation could be heard in this video";
     const { meta, data } = stored.envelope;
     const ev = await readJson<VerifierEvent>(eventKeys(stored.template, stored.version, meta.eventId).published);
     const others = (ev?.options ?? []).filter((o) => o.check !== "recitation");
@@ -545,14 +552,16 @@ export function createVerifier(deps: VerifierDeps) {
     if (others.length === 1 && hasFrames && inputBuilderFor(stored.template, stored.version)) {
       const option = others[0]!;
       const catalog = await loadCatalog(store, stored.template, stored.version);
-      const note = `This video has no sound, so it was checked as "${option.label.en.slice(0, 80)}" instead of a recitation.`;
+      const note = `${what}, so it was checked as "${option.label.en.slice(0, 80)}" instead of a recitation.`;
       await judgeWithLlm(p, stored, option, catalog, sha256(JSON.stringify(option)), { note });
       return;
     }
-    const reasons = ["This video has no sound, so it cannot be checked as a Paani Baawni recitation."];
+    const reasons = [kind === "noSound"
+      ? "This video has no sound, so it cannot be checked as a Paani Baawni recitation."
+      : "No Paani Baawni recitation could be heard in this video, only other sound."];
     reasons.push(others.length
       ? "Is this the right activity? If it is a tree video, send it again under the tree option."
-      : "Record the recitation again with the sound on.");
+      : kind === "noSound" ? "Record the recitation again with the sound on." : "Record it again, reciting clearly close to the phone.");
     await decide(p, stored, { result: "FAIL", score: 0, reasons }, "none", "", [], job.promptSha256, job.optionSha256, job.seenBefore);
   }
 
