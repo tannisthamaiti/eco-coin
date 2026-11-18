@@ -333,6 +333,65 @@ describe("recitation options (checked by the Hetzner worker)", () => {
   });
 });
 
+describe("one upload for tree and recitation: a recitation video with no sound", () => {
+  const paani = { id: "paani", label: { en: "Paani Baawni recitation", hi: "" }, description: "Recite the whole piece.", check: "recitation" as const };
+  const tree = { id: "tree", label: { en: "Tree planting", hi: "" }, description: "A sapling in the ground." };
+  async function withOptions(options: any[]) {
+    const store = await seededStore();
+    const { judge, calls } = judgeReturning(PASS);
+    const v = createVerifier({
+      store, judge, loadImage: async () => Buffer.from([0xff, 0xd8, 0xff, 0xd9]), similarity: false,
+      videoKeyOf: (url, user) => (url.startsWith(`https://videos.example.org/videos/${user}/`) ? url.slice("https://videos.example.org/".length) : null),
+      clipUrl: async (key) => `https://signed.example.org/${key}?sig=1`,
+    });
+    await v.saveEvent("tree_plantation", "v1", "evt1", { options });
+    await v.publishEvent("tree_plantation", "v1", "evt1");
+    await v.submit("user1", "tree_plantation", "v1", {
+      meta: { eventId: "evt1", activityVersion: "v1", participationId: "part1", seqNum: 1, optionId: "paani" },
+      data: { videoUrl: "https://videos.example.org/videos/user1/2026-11-18/a.mp4", photoUrls: ["https://videos.example.org/p/1.jpg"] },
+    });
+    await v.idle();
+    const job = await v.claimRecitation();
+    return { v, calls, job: job! };
+  }
+  const status = (v: any) => v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1);
+
+  test("is checked under the event's one tree option at once, with no retries", async () => {
+    const { v, calls, job } = await withOptions([paani, tree]);
+    expect(await v.finishRecitation(job.id, { outcome: "failed", results: [], error: "NO_AUDIO: the video has no sound track" }))
+      .toEqual({ status: "PASS" });
+    expect(calls).toHaveLength(1);
+    const s = await status(v);
+    expect(s.verdict!.reasons[0]).toBe('This video has no sound, so it was checked as "Tree planting" instead of a recitation.');
+    expect(await v.claimRecitation()).toBeNull();
+  });
+
+  test("an older worker's ffmpeg error counts too, even as a retry", async () => {
+    const { v, calls, job } = await withOptions([paani, tree]);
+    const error = "RuntimeError: ffmpeg could not read the clip: Output file #0 does not contain any stream";
+    expect(await v.finishRecitation(job.id, { outcome: "retry", results: [], error })).toEqual({ status: "PASS" });
+    expect(calls).toHaveLength(1);
+  });
+
+  test("without a tree option it fails with a reason the participant can act on", async () => {
+    const { v, calls, job } = await withOptions([paani]);
+    expect(await v.finishRecitation(job.id, { outcome: "failed", results: [], error: "NO_AUDIO: the video has no sound track" }))
+      .toEqual({ status: "FAIL" });
+    expect(calls).toHaveLength(0);
+    expect((await status(v)).verdict!.reasons).toEqual([
+      "This video has no sound, so it cannot be checked as a Paani Baawni recitation.",
+      "Record the recitation again with the sound on.",
+    ]);
+  });
+
+  test("with two tree options it asks which activity was meant instead of guessing", async () => {
+    const { v, calls, job } = await withOptions([paani, tree, { ...tree, id: "mango", label: { en: "Mango", hi: "" } }]);
+    expect(await v.finishRecitation(job.id, { outcome: "failed", results: [], error: "NO_AUDIO: x" })).toEqual({ status: "FAIL" });
+    expect(calls).toHaveLength(0);
+    expect((await status(v)).verdict!.reasons[1]).toMatch(/right activity/);
+  });
+});
+
 describe("index table", () => {
   test("a row is written on submit and updated with the verdict", async () => {
     const { v, index } = await ready({ judge: judgeReturning(PASS).judge });

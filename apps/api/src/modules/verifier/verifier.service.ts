@@ -316,7 +316,19 @@ export function createVerifier(deps: VerifierDeps) {
       return;
     }
 
-    const past = await history(p, seqNum, catalog.index.historyRounds ?? 3, meta);
+    await judgeWithLlm(p, stored, option, catalog, optionSha256);
+  }
+
+  /**
+   * The vision-model check of one submission against one option. A rerouted
+   * submission (a "recitation" video with no sound, see finishRecitation) passes
+   * a note that leads the reasons, and gets no retry: it is decided now.
+   */
+  async function judgeWithLlm(p: ReturnType<typeof paths>, stored: Stored, option: EventOption,
+    catalog: Awaited<ReturnType<typeof loadCatalog>>, optionSha256: string, reroute?: { note: string }) {
+    const { meta } = stored.envelope;
+    const build = inputBuilderFor(stored.template, stored.version)!;
+    const past = await history(p, meta.seqNum, catalog.index.historyRounds ?? 3, meta);
     const inputs = build({ envelope: stored.envelope, option, history: past });
     const parts: JudgePart[] = [{ type: "text", text: fillTemplate(catalog.master, inputs.vars) }];
     const prints: string[] = [];
@@ -350,9 +362,16 @@ export function createVerifier(deps: VerifierDeps) {
         const parsed = LlmVerdictSchema.safeParse(out.value);
         if (parsed.success) answer = parsed.data;
       }
-      await decide(p, stored, answer ?? uncertain("The model's answer could not be read, so a person should look at this."),
+      let v = answer ?? uncertain("The model's answer could not be read, so a person should look at this.");
+      if (reroute) v = { ...v, reasons: [reroute.note, ...v.reasons].slice(0, 5) };
+      await decide(p, stored, v,
         model, raw, past.map((h) => h.key), catalog.promptSha256, optionSha256, seenBefore);
     } catch (err) {
+      if (reroute) {
+        await decide(p, stored, uncertain(`${reroute.note} The model could not be reached, so a person should look at it.`),
+          "none", "", [], catalog.promptSha256, optionSha256, seenBefore);
+        return;
+      }
       // Provider down or timing out: count it and leave the submission for a
       // retry, then give up and hand it to a person.
       const prev = (await readJson<{ attempts: number }>(p.error))?.attempts ?? 0;
@@ -448,6 +467,14 @@ export function createVerifier(deps: VerifierDeps) {
     const { n, live } = await leasesOf(id);
     if ((await store.getText(p.verdict)) || n === 0 || !live) throw new ApiError(409, "This job is not being checked any more.");
 
+    // No sound track at all: retrying cannot help, and it is most likely a video
+    // for another option of the same event (a tree video sent as a recitation).
+    if (isNoAudio(data.error)) {
+      await decideNoAudio(p, stored, job);
+      await dropFromQueue(id);
+      return { status: (await readJson<VerifierVerdict>(p.verdict))?.result ?? "checking" };
+    }
+
     if (data.outcome === "retry") {
       await store.putIfAbsent(`${X}released/${id}/${n}.json`, JSON.stringify({ error: data.error ?? null, at: now().toISOString() }));
       if (n < maxAttempts) return { status: "checking" };
@@ -494,6 +521,39 @@ export function createVerifier(deps: VerifierDeps) {
       job.promptSha256, job.optionSha256, job.seenBefore ?? soundNote);
     await dropFromQueue(id);
     return { status: final.result };
+  }
+
+  /**
+   * The worker says "NO_AUDIO: ..." when the video has no sound track. Older workers
+   * pass on ffmpeg's own words, which are recognised too.
+   */
+  function isNoAudio(error?: string) {
+    return !!error && (/^NO_AUDIO\b/.test(error) || /does not contain any stream|matches no streams/i.test(error));
+  }
+
+  /**
+   * A "recitation" video with no sound. When the event has exactly one photo/video
+   * option (check "llm") and the submission carries the video's frames, it is checked
+   * against that option instead, with a note saying so. Otherwise it fails with a
+   * reason the participant can act on.
+   */
+  async function decideNoAudio(p: ReturnType<typeof paths>, stored: Stored, job: ExternalJob) {
+    const { meta, data } = stored.envelope;
+    const ev = await readJson<VerifierEvent>(eventKeys(stored.template, stored.version, meta.eventId).published);
+    const others = (ev?.options ?? []).filter((o) => o.check !== "recitation");
+    const hasFrames = Array.isArray(data.photoUrls) && data.photoUrls.some((u) => typeof u === "string");
+    if (others.length === 1 && hasFrames && inputBuilderFor(stored.template, stored.version)) {
+      const option = others[0]!;
+      const catalog = await loadCatalog(store, stored.template, stored.version);
+      const note = `This video has no sound, so it was checked as "${option.label.en.slice(0, 80)}" instead of a recitation.`;
+      await judgeWithLlm(p, stored, option, catalog, sha256(JSON.stringify(option)), { note });
+      return;
+    }
+    const reasons = ["This video has no sound, so it cannot be checked as a Paani Baawni recitation."];
+    reasons.push(others.length
+      ? "Is this the right activity? If it is a tree video, send it again under the tree option."
+      : "Record the recitation again with the sound on.");
+    await decide(p, stored, { result: "FAIL", score: 0, reasons }, "none", "", [], job.promptSha256, job.optionSha256, job.seenBefore);
   }
 
   function uncertain(reason: string): LlmVerdict {

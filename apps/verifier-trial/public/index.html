@@ -472,7 +472,9 @@ $("submit").onclick = async () => {
     say($("sub-status"), photos.length ? "Uploading photos..." : "Sending...");
     const photoUrls = [];
     if (isRecitation() && !video) throw new Error("This option is a recitation: choose one video of the whole Paani Baawni first.");
-    if (!isRecitation()) for (const p of photos) photoUrls.push((await api("/api/upload", { method: "POST", body: JSON.stringify({ dataUrl: p }) })).url);
+    // Frames go up for every option, recitations too: a recitation video with no sound
+    // is then checked under the event's tree option instead (same upload, same submit).
+    for (const p of photos) photoUrls.push((await api("/api/upload", { method: "POST", body: JSON.stringify({ dataUrl: p }) })).url);
     let videoUrl = "";
     if (video) {
       try { videoUrl = (await uploadVideoToR2(video.file)).url; }

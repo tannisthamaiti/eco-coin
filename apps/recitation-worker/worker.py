@@ -106,6 +106,24 @@ def decode_audio(path, max_seconds=MAX_CLIP_SECONDS):
     return np.frombuffer(out.stdout, dtype=np.int16).astype(np.float32) / 32768.0
 
 
+class NoAudio(Exception):
+    """The file has no sound track at all. Retrying cannot help, so it is never a "retry"."""
+
+
+def has_audio(path):
+    """True when ffprobe finds an audio stream, False when it finds none, None when it cannot tell."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path],
+            capture_output=True, timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    return bool(out.stdout.strip())
+
+
 # ---------- scoring ----------
 
 class Checker:
@@ -291,6 +309,8 @@ def process_full(checker, job):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "recital" + suffix)
             download(url, path)
+            if has_audio(path) is False:
+                raise NoAudio("the video has no sound track")
             audio = decode_audio(path, MAX_FULL_SECONDS)
             outcome, results, in_order = checker.check_full(audio)
             print_b64 = audio_print_of(audio)
@@ -300,6 +320,9 @@ def process_full(checker, job):
                 body["audioPrint"] = print_b64
             if GAZE and outcome != "failed":
                 body["gaze"] = gaze_of(path, results)
+    except NoAudio as e:
+        # Not a retry: the API decides at once (fails it, or checks it under the event's tree option).
+        body = {"outcome": "failed", "results": [], "error": f"NO_AUDIO: {e}"}
     except Exception as e:
         body = {"outcome": "retry", "results": [], "error": f"{type(e).__name__}: {str(e)[:300]}"}
     saved = api(f"/recitations/worker/{job['id']}/result", body)
