@@ -1,0 +1,47 @@
+import { body, handler, send } from "../common.js";
+
+/**
+ * POST /api/rag-query {query, k}   (admins only)
+ *
+ * Passes an admin's question to the RAG search service
+ * (POST https://rag.escache.org/v1/query, Bearer key) and returns its answer
+ * as it came. The RAG service takes the same key as the LLM, so this uses
+ * CEREBRAS_API_KEY (already set for the verifier); RAG_API_KEY overrides it if
+ * the keys are ever split. The key stays in this function: the browser only
+ * ever talks to this route, behind the admin login.
+ */
+const MAX_QUERY = 2000;
+
+export default handler(["POST"], "admin", async (req, res) => {
+  const key = process.env.RAG_API_KEY || process.env.CEREBRAS_API_KEY || "";
+  if (!key) return send(res, 503, { message: "The RAG search is not set up yet (CEREBRAS_API_KEY missing in Vercel)." });
+
+  const { query, k } = await body<{ query?: unknown; k?: unknown }>(req);
+  const q = typeof query === "string" ? query.trim() : "";
+  if (!q) return send(res, 400, { message: "Type a question first." });
+  if (q.length > MAX_QUERY) return send(res, 400, { message: `Keep the question under ${MAX_QUERY} characters.` });
+  const n = Number(k ?? 5);
+  if (!Number.isInteger(n) || n < 1 || n > 20) return send(res, 400, { message: "Number of results must be a whole number from 1 to 20." });
+
+  const url = process.env.RAG_API_URL ?? "https://rag.escache.org/v1/query";
+  let r: Response;
+  try {
+    r = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ query: q, k: n }),
+      signal: AbortSignal.timeout(55_000),
+    });
+  } catch {
+    return send(res, 502, { message: "The RAG search server is not answering. Please try again in a minute." });
+  }
+  const text = await r.text();
+  let data: any;
+  try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 5000) }; }
+  if (r.status === 401 || r.status === 403) return send(res, 502, { message: "The RAG search server refused the key. Check CEREBRAS_API_KEY (or RAG_API_KEY) in Vercel, then redeploy." });
+  if (!r.ok) {
+    const msg = data?.detail ?? data?.error ?? data?.message;
+    return send(res, r.status >= 500 ? 502 : r.status, { message: typeof msg === "string" ? msg : `The RAG search server answered ${r.status}.` });
+  }
+  send(res, 200, data);
+});
