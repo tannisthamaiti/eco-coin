@@ -5,14 +5,16 @@ import { body, handler, send } from "../common.js";
  *
  * Passes an admin's question to the RAG search service
  * (POST https://rag.escache.org/v1/query, Bearer key) and returns its answer
- * as it came. The key (RAG_API_KEY) stays in this function: the browser only
+ * as it came. The RAG service takes the same key as the LLM, so this uses
+ * CEREBRAS_API_KEY (already set for the verifier); RAG_API_KEY overrides it if
+ * the keys are ever split. The key stays in this function: the browser only
  * ever talks to this route, behind the admin login.
  */
 const MAX_QUERY = 2000;
 
 export default handler(["POST"], "admin", async (req, res) => {
-  const key = process.env.RAG_API_KEY ?? "";
-  if (!key) return send(res, 503, { message: "The RAG search is not set up yet (RAG_API_KEY missing in Vercel)." });
+  const key = process.env.RAG_API_KEY || process.env.CEREBRAS_API_KEY || "";
+  if (!key) return send(res, 503, { message: "The RAG search is not set up yet (CEREBRAS_API_KEY missing in Vercel)." });
 
   const { query, k } = await body<{ query?: unknown; k?: unknown }>(req);
   const q = typeof query === "string" ? query.trim() : "";
@@ -36,7 +38,7 @@ export default handler(["POST"], "admin", async (req, res) => {
   const text = await r.text();
   let data: any;
   try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 5000) }; }
-  if (r.status === 401 || r.status === 403) return send(res, 502, { message: "The RAG search server refused the key. Check RAG_API_KEY in Vercel, then redeploy." });
+  if (r.status === 401 || r.status === 403) return send(res, 502, { message: "The RAG search server refused the key. Check CEREBRAS_API_KEY (or RAG_API_KEY) in Vercel, then redeploy." });
   if (!r.ok) {
     const msg = data?.detail ?? data?.error ?? data?.message;
     return send(res, r.status >= 500 ? 502 : r.status, { message: typeof msg === "string" ? msg : `The RAG search server answered ${r.status}.` });
