@@ -28,7 +28,7 @@ export default handler(["POST"], "admin", async (req, res) => {
   try {
     r = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      headers: { "Content-Type": "application/json", Accept: "application/json", "User-Agent": "eco-coin-verifier-trial/1.0", Authorization: `Bearer ${key.trim()}` },
       body: JSON.stringify({ query: q, k: n }),
       signal: AbortSignal.timeout(55_000),
     });
@@ -38,10 +38,16 @@ export default handler(["POST"], "admin", async (req, res) => {
   const text = await r.text();
   let data: any;
   try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 5000) }; }
-  if (r.status === 401 || r.status === 403) return send(res, 502, { message: "The RAG search server refused the key. Check CEREBRAS_API_KEY (or RAG_API_KEY) in Vercel, then redeploy." });
   if (!r.ok) {
-    const msg = data?.detail ?? data?.error ?? data?.message;
-    return send(res, r.status >= 500 ? 502 : r.status, { message: typeof msg === "string" ? msg : `The RAG search server answered ${r.status}.` });
+    // Say what the RAG server itself said (never the key), so a refused key can
+    // be told apart from a firewall block or a bad request.
+    const said = data?.detail ?? data?.error ?? data?.message ?? data?.raw;
+    const detail = (typeof said === "string" ? said : said ? JSON.stringify(said) : "").replace(/\s+/g, " ").slice(0, 300);
+    const via = r.headers.get("cf-ray") ? " (via Cloudflare)" : "";
+    const which = process.env.RAG_API_KEY ? "RAG_API_KEY" : "CEREBRAS_API_KEY";
+    const hint = r.status === 401 || r.status === 403 ? ` The key sent was ${which} from Vercel.` : "";
+    console.error("[rag-query]", r.status, via, detail);
+    return send(res, 502, { message: `The RAG search server answered ${r.status}${via}${detail ? `: ${detail}` : "."}${hint}`, upstreamStatus: r.status });
   }
   send(res, 200, data);
 });
