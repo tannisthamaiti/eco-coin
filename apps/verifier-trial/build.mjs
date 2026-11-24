@@ -42,6 +42,13 @@ fs.writeFileSync(
       { source: "/ml/v1/jobs/claim", destination: "/api/ml-jobs?action=claim" },
       { source: "/ml/v1/jobs/:id/heartbeat", destination: "/api/ml-jobs?action=heartbeat&id=:id" },
       { source: "/ml/v1/jobs/:id/result", destination: "/api/ml-jobs?action=result&id=:id" },
+      // ML verifier contract v1, phone routes (src/api/v1.ts).
+      { source: "/v1/uploads", destination: "/api/v1?r=create" },
+      { source: "/v1/uploads/:id/complete", destination: "/api/v1?r=complete&id=:id" },
+      { source: "/v1/uploads/:id", destination: "/api/v1?r=get&id=:id" },
+      { source: "/v1/verifier/:template/:version/submissions", destination: "/api/v1?r=submit&template=:template&version=:version" },
+      { source: "/v1/verifier/:template/:version/events/:eventId/submissions/:participationId/:seqNum",
+        destination: "/api/v1?r=status&template=:template&version=:version&eventId=:eventId&participationId=:participationId&seqNum=:seqNum" },
     ],
   }, null, 2),
 );

@@ -376,6 +376,9 @@ describe("recitation options (checked by the Hetzner worker)", () => {
       expect(s.verdict!.findings![0]).toBe("Not heard: s26, s27, s28, s29");
 
       expect(await v.finishJob(job.jobId, job.leaseToken, body)).toEqual({ jobId: job.jobId, status: "done", duplicate: true });
+      const m = await v.recitalMetrics("user1", "tree_plantation", "evt1", "part1", 1);
+      expect(m).toMatchObject({ kind: "recitation", stanzasHeard: 25 });
+      expect((m!.perStanza as unknown[]).length).toBe(29);
       await expect(v.finishJob(job.jobId, job.leaseToken, completed(job.jobId, 5))).rejects.toMatchObject({ statusCode: 409 });
     });
 

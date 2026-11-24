@@ -627,8 +627,19 @@ export function createVerifier(deps: VerifierDeps) {
     const model = `${result.model.id}@${result.model.version}`;
     const { status } = await finishRecitation(id, data, { raw, model, permanent: result.status === "permanent_error" });
     const state = status === "checking" ? "requeued" as const : "done" as const;
+    if (state === "done" && result.status === "completed" && result.result?.metrics.kind === "recitation") {
+      // Kept for the v1 status reply (the 29-stanza strip); the sound print is left out.
+      const { audioPrint: _omit, ...metrics } = result.result.metrics as Record<string, unknown>;
+      await store.putIfAbsent(`${X}metrics/${id}.json`, JSON.stringify(metrics));
+    }
     await store.putIfAbsent(resultKey, JSON.stringify({ sha256: hash, status: state, at: now().toISOString() }));
     return { jobId, status: state, duplicate: false };
+  }
+
+  /** The recital metrics the worker reported for one submission (v1), or null. */
+  async function recitalMetrics(userId: string, template: string, eventId: string, participationId: string, seqNum: number) {
+    const p = paths(template, userId, eventId, participationId, seqNum);
+    return readJson<Record<string, unknown>>(`${X}metrics/${jobIdOf(p.submission)}.json`);
   }
 
   /** A v1 CheckResult in the shape finishRecitation decides on, with our own thresholds. */
@@ -735,7 +746,7 @@ export function createVerifier(deps: VerifierDeps) {
 
   return {
     saveEvent, publishEvent, getEvent, listEvents, options, submit, status, claimRecitation, finishRecitation,
-    claimJob, heartbeatJob, finishJob,
+    claimJob, heartbeatJob, finishJob, recitalMetrics,
     /** Waits until queued checks finish (tests, and serverless hosts that must not return early). */
     idle: () => queue,
   };
