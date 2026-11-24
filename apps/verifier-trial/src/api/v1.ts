@@ -23,7 +23,9 @@ import { TEMPLATE, body, query, send, setup, takeCheckSlot, type Req, type Res }
  *   POST /v1/verifier/:template/:version/submissions   r=submit     -> 202 Status
  *   GET  /v1/verifier/:template/:version/events/:eventId/submissions/:participationId/:seqNum   r=status
  *
- * Login is the trial's own session cookie. Replies are { success, data }; errors are
+ * No login is needed (Tannistha, 2026-11-24): without the trial's session cookie a request
+ * runs as the shared "demo" user, limited to DEMO_UPLOADS_PER_HOUR uploads and the trial's
+ * hourly check limit. A logged-in session still uses its own folder. Replies are { success, data }; errors are
  * { statusCode, success: false, message }. Trial limits: the template is always
  * tree_plantation (its events hold both tree and Paani options), the file is complete at
  * "complete" (no separate finalize step, so the phone's sha256 is stored, not rechecked),
@@ -37,6 +39,8 @@ const MIME: Record<string, Record<string, string>> = {
   video: { "video/mp4": "mp4", "video/quicktime": "mov", "video/3gpp": "3gp" },
 };
 const UPLOAD_ID = /^up_[A-Za-z0-9]{8,40}$/;
+const DEMO_USER = "demo";
+const DEMO_UPLOADS_PER_HOUR = Number(process.env.DEMO_UPLOADS_PER_HOUR ?? 30);
 
 type UploadRecord = {
   uploadId: string; owner: string; kind: "photo" | "video"; mime: string; bytes: number; sha256: string;
@@ -73,15 +77,24 @@ const ok = (res: Res, status: number, data: unknown) => send(res, status, { succ
 export default async function v1(req: Req, res: Res) {
   try {
     const session = readSession(req);
-    if (!session) throw new Fail(401, "Please log in (POST /api/login).");
-    const user = session.u;
+    const user = session?.u ?? DEMO_USER;
+    const role = session?.role ?? "user";
     const r = query(req, "r");
     if (r === "create" && req.method === "POST") return ok(res, 201, await createUpload(user, UploadCreateSchema.parse(await body(req))));
     if (r === "complete" && req.method === "POST") return ok(res, 200, await completeUpload(user, query(req, "id"), await body(req)));
     if (r === "get" && req.method === "GET") return ok(res, 200, await uploadInfo(await recordOf(user, query(req, "id"))));
-    if (r === "submit" && req.method === "POST") return submit(req, res, user, session.role);
+    if (r === "submit" && req.method === "POST") return submit(req, res, user, role);
+    if (r === "events" && req.method === "GET") return ok(res, 200, await listForLive());
     if (r === "status" && req.method === "GET") return ok(res, 200, await statusOf(user));
     throw new Fail(404, "No such route.");
+
+    /** Not in the contract: the published events and their options, for the /live test page. */
+    async function listForLive() {
+      const { verifier } = setup();
+      const version = query(req, "version") || "v2";
+      const events = await verifier.listEvents(TEMPLATE, version, false);
+      return { version, events };
+    }
 
     async function statusOf(u: string) {
       const template = query(req, "template");
@@ -138,6 +151,12 @@ async function createUpload(user: string, b: z.infer<typeof UploadCreateSchema>)
   if (b.bytes > LIMITS[b.kind]) throw new Fail(400, `${b.kind} is over ${LIMITS[b.kind] / MB} MB`);
   const { client, bucket } = r2();
   const { store } = setup();
+  if (user === DEMO_USER) {
+    const key = `ratelimit/demo-uploads/${new Date().toISOString().slice(0, 13)}.json`;
+    const used = Number(JSON.parse((await store.getText(key)) ?? '{"n":0}').n) || 0;
+    if (used >= DEMO_UPLOADS_PER_HOUR) throw new Fail(429, `The demo has used its ${DEMO_UPLOADS_PER_HOUR} uploads for this hour. Try again later.`);
+    await store.put(key, JSON.stringify({ n: used + 1 }));
+  }
   const uploadId = `up_${crypto.randomBytes(12).toString("hex")}`;
   const folder = b.kind === "video" ? "videos" : "photos";
   const key = `${verifierPrefix()}${folder}/${user}/${new Date().toISOString().slice(0, 10)}/${uploadId}.${ext}`;

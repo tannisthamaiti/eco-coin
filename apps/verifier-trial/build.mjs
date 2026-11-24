@@ -43,6 +43,7 @@ fs.writeFileSync(
       { source: "/ml/v1/jobs/:id/heartbeat", destination: "/api/ml-jobs?action=heartbeat&id=:id" },
       { source: "/ml/v1/jobs/:id/result", destination: "/api/ml-jobs?action=result&id=:id" },
       // ML verifier contract v1, phone routes (src/api/v1.ts).
+      { source: "/v1/live/events", destination: "/api/v1?r=events" },
       { source: "/v1/uploads", destination: "/api/v1?r=create" },
       { source: "/v1/uploads/:id/complete", destination: "/api/v1?r=complete&id=:id" },
       { source: "/v1/uploads/:id", destination: "/api/v1?r=get&id=:id" },
