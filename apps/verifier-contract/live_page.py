@@ -1,8 +1,8 @@
 """The "Test a real video" page served at /live.
 
-It runs the real contract v1 flow against the live verifier. vercel.json forwards
-/trial/* to the verifier trial, so the page, the login cookie and the API calls share
-one origin. Video parts go straight to R2, so the R2 bucket's CORS rule must allow PUT
+It runs the real contract v1 flow against the live verifier, with no login (the
+verifier runs these as its shared "demo" user, with hourly limits). vercel.json forwards
+/trial/* to the verifier trial, so the page and the API calls share one origin. Video parts go straight to R2, so the R2 bucket's CORS rule must allow PUT
 from this site and expose the ETag header.
 """
 
@@ -30,24 +30,19 @@ a{color:var(--accent)}
 <h1>Test a real video</h1>
 <p class="sub">Runs contract v1 for real: <code>POST /v1/uploads</code>, parts to R2, <code>/complete</code>, <code>POST /v1/verifier/…/submissions</code>, then the result. A Paani recital is checked by the Hetzner worker and can take a few minutes. <a href="/docs">Contract docs</a></p>
 
-<section id="loginBox"><h2>1 · Log in (verifier trial account)</h2>
-<div class="row"><div><label>Username</label><input id="user" autocomplete="username"></div>
-<div><label>Password</label><input id="pass" type="password" autocomplete="current-password"></div></div>
-<button id="loginBtn">Log in</button><div id="who" class="muted"></div></section>
-
-<section><h2>2 · Event and option</h2>
+<section><h2>1 · Event and option</h2>
 <div class="row"><div><label>Version</label><select id="version"><option>v2</option><option>v1</option></select></div>
 <div><label>Event</label><select id="event"></select></div></div>
 <label>Option (pick the Paani / recitation one)</label><select id="option"></select>
 <div class="row"><div><label>participationId</label><input id="pid"></div><div><label>seqNum</label><input id="seq" type="number" min="1" value="1"></div></div>
 </section>
 
-<section><h2>3 · Video</h2>
+<section><h2>2 · Video</h2>
 <input id="file" type="file" accept="video/mp4,video/quicktime,video/3gpp">
 <button id="go" disabled>Upload and check</button>
 <div class="bar"><div id="prog"></div></div><div id="log"></div></section>
 
-<section id="resultBox" hidden><h2>4 · Result</h2><div id="result"></div></section>
+<section id="resultBox" hidden><h2>3 · Result</h2><div id="result"></div></section>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -62,18 +57,12 @@ async function api(method, path, body) {
   return j && "data" in j && j.success ? j.data : j;
 }
 
-async function whoami() {
-  try { const w = await api("GET", "/api/login"); $("who").textContent = `Logged in as ${w.username} (${w.role}).`; await loadEvents(); return true; }
-  catch { $("who").textContent = "Not logged in."; return false; }
-}
-$("loginBtn").onclick = async () => {
-  try { await api("POST", "/api/login", { username: $("user").value.trim(), password: $("pass").value }); await whoami(); }
-  catch (e) { $("who").textContent = e.message; }
-};
 let events = [];
 async function loadEvents() {
-  events = (await api("GET", "/api/event?version=" + $("version").value)).events || [];
-  $("event").innerHTML = events.map((e) => `<option value="${e.eventId}">${e.eventId}${e.publishedAt ? "" : " (draft)"}</option>`).join("");
+  try { events = (await api("GET", "/v1/live/events?version=" + $("version").value)).events || []; }
+  catch (e) { events = []; log("Could not load events: " + e.message); }
+  $("event").innerHTML = events.length ? events.map((e) => `<option value="${e.eventId}">${e.eventId}</option>`).join("")
+    : `<option value="">No published events for this version</option>`;
   fillOptions(); $("go").disabled = !events.length;
 }
 function fillOptions() {
@@ -146,5 +135,5 @@ function show(r) {
   html += `<details><summary class="muted">Raw v1 result</summary><pre id="raw"></pre></details>`;
   $("result").innerHTML = html; $("raw").textContent = JSON.stringify(r, null, 2); $("resultBox").hidden = false;
 }
-whoami();
+loadEvents();
 </script></body></html>"""

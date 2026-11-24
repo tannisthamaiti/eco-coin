@@ -11,7 +11,7 @@ Run:   pip install -r requirements.txt
 Test a real video: /live runs this flow against the live verifier (log in, pick the
 Paani option, upload an mp4, see the real result and the 29-stanza strip).
 
-Paths:   /v1/...      phone and mini-app routes (Bearer JWT)
+Paths:   /v1/...      phone and mini-app routes (no login)
          /ml/v1/...   recital worker on Hetzner (HMAC-signed, no bearer secret)
          /v1/checks   served by the ML side: one synchronous photo or frame check
 
@@ -37,7 +37,6 @@ from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -81,7 +80,7 @@ class ErrorBody(BaseModel):
 
 ERROR_TEXT = {
     400: "Bad request: the body breaks a rule (limit, type or mismatch)",
-    401: "Missing or bad credentials (Bearer JWT, or worker signature)",
+    401: "Missing or bad worker signature (/ml/v1 and /v1/checks only)",
     404: "Not found, or not yours",
     409: "Conflict with the current state (used seqNum, stale lease, upload not ready, ...)",
     422: "Body or path does not match the schema",
@@ -111,15 +110,6 @@ async def validation_error(_: Request, exc: RequestValidationError):
 
 
 # ----------------------------------------------------------------- auth
-
-bearer = HTTPBearer(auto_error=False, description="User JWT from /auth/signin")
-
-
-def user(creds: Annotated[Optional[HTTPAuthorizationCredentials], Depends(bearer)]) -> str:
-    if creds is None or not creds.credentials:
-        fail(401, "Send Authorization: Bearer <JWT>")
-    return "user"
-
 
 SIG_RE = re.compile(r"^t=(\d{9,11}),v1=([0-9a-f]{64})$")
 
@@ -588,7 +578,7 @@ TRIAL_ORIGIN = os.environ.get("TRIAL_ORIGIN", "https://eco-coin-verifier-trial.v
 async def trial_proxy(path: str, request: Request):
     """Same-origin pass-through to the live verifier for /live (vercel.json does the same at the edge)."""
     import httpx
-    if not re.fullmatch(r"(api/(login|event)|v1/[A-Za-z0-9_/.-]+)", path):
+    if not re.fullmatch(r"v1/[A-Za-z0-9_/.-]+", path):
         fail(404, "Not forwarded")
     headers = {k: v for k, v in request.headers.items() if k.lower() in ("content-type", "cookie")}
     async with httpx.AsyncClient(timeout=70) as client:
@@ -603,21 +593,21 @@ async def trial_proxy(path: str, request: Request):
 # Events (admin sets the options and their check type)
 
 @app.put("/v1/verifier/{template}/{version}/events/{eventId}", tags=["Events"], response_model=Ok[Event],
-         summary="Admin: save the event's options (draft)", responses=errors(401, 404, 409, 422))
-def save_event(body: SaveEvent, _: Annotated[str, Depends(user)], template: str = Path(examples=["tree_plantation"]),
+         summary="Admin: save the event's options (draft)", responses=errors(404, 409, 422))
+def save_event(body: SaveEvent, template: str = Path(examples=["tree_plantation"]),
                version: str = Path(examples=["v2"]), eventId: str = Path(pattern=ID)):
     return Ok(data=Event(eventId=eventId, options=body.options, savedAt=NOW))
 
 
 @app.post("/v1/verifier/{template}/{version}/events/{eventId}/publish", tags=["Events"], response_model=Ok[Event],
-          summary="Admin: publish and lock the options (409 if already published)", responses=errors(401, 404, 409))
-def publish_event(_: Annotated[str, Depends(user)], template: str, version: str, eventId: str = Path(pattern=ID)):
+          summary="Admin: publish and lock the options (409 if already published)", responses=errors(404, 409))
+def publish_event(template: str, version: str, eventId: str = Path(pattern=ID)):
     return Ok(data=Event(eventId=eventId, options=[], savedAt=NOW, publishedAt=NOW))
 
 
 @app.get("/v1/verifier/{template}/{version}/events/{eventId}/options", tags=["Events"],
-         response_model=Ok[list[EventOption]], summary="The options a user can submit for", responses=errors(401, 404))
-def options(_: Annotated[str, Depends(user)], template: str, version: str, eventId: str = Path(pattern=ID)):
+         response_model=Ok[list[EventOption]], summary="The options a user can submit for", responses=errors(404))
+def options(template: str, version: str, eventId: str = Path(pattern=ID)):
     return Ok(data=[EventOption(id="neem", label=Label(en="Neem drive", hi="नीम अभियान"),
                                 description="Neem saplings. Count the plants.")])
 
@@ -629,8 +619,8 @@ def options(_: Annotated[str, Depends(user)], template: str, version: str, event
           description="Limits: photo jpeg/png/webp ≤ 5 MB; video ≤ 200 MB. The server picks the storage key "
                       "(incoming/<uploadId>, then evidence/sha256/...); it never contains a user id. "
                       "Unfinished uploads are cleaned up after a day, so there is no abort route.",
-          responses=errors(400, 401, 422))
-def create_upload(body: UploadCreate, _: Annotated[str, Depends(user)]):
+          responses=errors(400, 422))
+def create_upload(body: UploadCreate):
     check_upload_rules(body)
     upload_id = "up_7f3c9a1b2c"
     if body.kind == "photo":
@@ -647,8 +637,8 @@ def create_upload(body: UploadCreate, _: Annotated[str, Depends(user)]):
           summary="Finish the upload after all bytes are PUT",
           description="Returns status uploaded. The server then checks the file type, size and sha256 and moves it to "
                       "ready (or rejected). 400 if a video part is missing; 409 if the upload is already rejected.",
-          responses=errors(400, 401, 404, 409, 422))
-def complete_upload(body: UploadComplete, _: Annotated[str, Depends(user)], uploadId: str = Path(pattern=UPLOAD_ID)):
+          responses=errors(400, 404, 409, 422))
+def complete_upload(body: UploadComplete, uploadId: str = Path(pattern=UPLOAD_ID)):
     numbers = sorted(p.partNumber for p in body.parts)
     if numbers and numbers != list(range(1, len(numbers) + 1)):
         fail(400, "parts must be numbered 1..n with none missing")
@@ -661,8 +651,8 @@ def complete_upload(body: UploadComplete, _: Annotated[str, Depends(user)], uplo
 @app.get("/v1/uploads/{uploadId}", tags=["Uploads"], response_model=Ok[UploadInfo],
          summary="Upload status, and fresh part URLs to resume a video",
          description="Use it after an app restart: missingParts lists only the parts the server has not received.",
-         responses=errors(401, 404))
-def get_upload(_: Annotated[str, Depends(user)], uploadId: str = Path(pattern=UPLOAD_ID)):
+         responses=errors(404))
+def get_upload(uploadId: str = Path(pattern=UPLOAD_ID)):
     return Ok(data=UploadInfo(uploadId=uploadId, kind="video", status="pending", mime="video/mp4", bytes=95 * MB,
                               sha256=sha(uploadId), expiresAt=IN_1H, missingParts=[
                                   PartUrl(partNumber=i, url=f"https://r2.example/incoming/{uploadId}?partNumber={i}&X-Amz-Signature=...")
@@ -678,8 +668,8 @@ def get_upload(_: Annotated[str, Depends(user)], uploadId: str = Path(pattern=UP
                       "(idempotent on participationId + seqNum). 404 = an upload id is unknown or not yours; "
                       "409 = an upload is not ready yet. The server gives ML its own short-lived signed links.",
           responses={200: {"model": Ok[Status], "description": "Same body sent again: the stored status"},
-                     **errors(400, 401, 404, 409, 422)})
-def submit(body: Submission, _: Annotated[str, Depends(user)], template: str, version: str):
+                     **errors(400, 404, 409, 422)})
+def submit(body: Submission, template: str, version: str):
     kind = "image_assess" if body.data.photoUploadIds else ("recitation" if template.startswith("barter") else "video_assess")
     return Ok(data=Status(status="checking", submittedAt=NOW, checkKind=kind))
 
@@ -687,8 +677,8 @@ def submit(body: Submission, _: Annotated[str, Depends(user)], template: str, ve
 @app.get("/v1/verifier/{template}/{version}/events/{eventId}/submissions/{participationId}/{seqNum}",
          tags=["Submissions"], response_model=Ok[Status],
          summary="Status and result (read on open; a recital can take up to 24 h, the phone gets a push)",
-         responses=errors(401, 404))
-def status(_: Annotated[str, Depends(user)], template: str, version: str, eventId: str, participationId: str,
+         responses=errors(404))
+def status(template: str, version: str, eventId: str, participationId: str,
            seqNum: int = Path(ge=1)):
     if template.startswith("barter") or template == "recitation":
         verdict = Verdict(outcome="PASS", score=0.79, metrics=RECITAL_METRICS,

@@ -77,8 +77,12 @@ def test_upload_limits(body):
     assert_error(c.post("/v1/uploads", headers=AUTH, json=body), 400)
 
 
-def test_upload_needs_login():
-    assert_error(c.post("/v1/uploads", json={"kind": "photo", "mime": "image/jpeg", "bytes": 1, "sha256": H}), 401)
+def test_no_login_needed_on_v1():
+    assert c.post("/v1/uploads", json={"kind": "photo", "mime": "image/jpeg", "bytes": 1, "sha256": H}).status_code == 201
+    for path, ops in app.openapi()["paths"].items():
+        if path.startswith("/v1/verifier") or path.startswith("/v1/uploads"):
+            for op in ops.values():
+                assert "401" not in op["responses"], path
 
 
 def test_complete_and_resume():
@@ -195,10 +199,12 @@ def test_sync_check_route():
 def test_live_page():
     r = c.get("/live")
     assert r.status_code == 200 and "Test a real video" in r.text and "/trial/v1/uploads" not in r.text
-    assert '"/v1/uploads"' in r.text and "/trial" in r.text
+    assert '"/v1/uploads"' in r.text and "/trial" in r.text and "/v1/live/events" in r.text
+    assert "password" not in r.text
     assert "/live" not in app.openapi()["paths"]
 
 
 def test_trial_proxy_only_forwards_known_paths():
     assert_error(c.get("/trial/api/health/../../etc"), 404)
+    assert_error(c.post("/trial/api/login"), 404)
     assert_error(c.post("/trial/ml/v1/jobs/claim"), 404)
