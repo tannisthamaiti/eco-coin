@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/trial/:path*", "destination": "https://eco-coin-verifier-trial.vercel.app/:path*" }
+  ]
+}

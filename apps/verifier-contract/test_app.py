@@ -190,3 +190,15 @@ def test_sync_check_route():
     assert r.status_code == 200 and r.json()["status"] == "completed"
     raw, h = signed(RECITAL_REQUEST.model_dump())
     assert_error(c.post("/v1/checks", content=raw, headers=h), 400)
+
+
+def test_live_page():
+    r = c.get("/live")
+    assert r.status_code == 200 and "Test a real video" in r.text and "/trial/v1/uploads" not in r.text
+    assert '"/v1/uploads"' in r.text and "/trial" in r.text
+    assert "/live" not in app.openapi()["paths"]
+
+
+def test_trial_proxy_only_forwards_known_paths():
+    assert_error(c.get("/trial/api/health/../../etc"), 404)
+    assert_error(c.post("/trial/ml/v1/jobs/claim"), 404)

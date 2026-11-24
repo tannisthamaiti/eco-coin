@@ -8,6 +8,9 @@ signature are checked for real, so the error replies can be tried too.
 Run:   pip install -r requirements.txt
        uvicorn app:app --reload        then open http://127.0.0.1:8000/docs
 
+Test a real video: /live runs this flow against the live verifier (log in, pick the
+Paani option, upload an mp4, see the real result and the 29-stanza strip).
+
 Paths:   /v1/...      phone and mini-app routes (Bearer JWT)
          /ml/v1/...   recital worker on Hetzner (HMAC-signed, no bearer secret)
          /v1/checks   served by the ML side: one synchronous photo or frame check
@@ -33,10 +36,12 @@ from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from live_page import LIVE_HTML
 
 CONTRACT_VERSION = "1"
 
@@ -568,6 +573,31 @@ RECITAL_REQUEST = CheckRequest(
 @app.get("/", include_in_schema=False)
 def root():
     return RedirectResponse("/docs")
+
+
+@app.get("/live", include_in_schema=False, response_class=HTMLResponse)
+def live():
+    """Test a real video against the live verifier (see live_page.py)."""
+    return LIVE_HTML
+
+
+TRIAL_ORIGIN = os.environ.get("TRIAL_ORIGIN", "https://eco-coin-verifier-trial.vercel.app")
+
+
+@app.api_route("/trial/{path:path}", methods=["GET", "POST"], include_in_schema=False)
+async def trial_proxy(path: str, request: Request):
+    """Same-origin pass-through to the live verifier for /live (vercel.json does the same at the edge)."""
+    import httpx
+    if not re.fullmatch(r"(api/(login|event)|v1/[A-Za-z0-9_/.-]+)", path):
+        fail(404, "Not forwarded")
+    headers = {k: v for k, v in request.headers.items() if k.lower() in ("content-type", "cookie")}
+    async with httpx.AsyncClient(timeout=70) as client:
+        r = await client.request(request.method, f"{TRIAL_ORIGIN}/{path}", params=request.query_params,
+                                 content=await request.body(), headers=headers)
+    out = Response(content=r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
+    for cookie in r.headers.get_list("set-cookie"):
+        out.headers.append("set-cookie", cookie)
+    return out
 
 
 # Events (admin sets the options and their check type)
