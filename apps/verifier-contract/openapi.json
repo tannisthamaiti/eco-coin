@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Eco-coin check APIs",
-    "description": "Eco-coin check APIs, contract v1 (FastAPI).\n\nPhoto check, video check, recital check and resubmission, aligned with the\nML Verifier Contract. Every route returns example data, so \"Try it out\" in\n/docs shows the reply shape. Input limits, the lease rules and the request\nsignature are checked for real, so the error replies can be tried too.\n\nRun:   pip install -r requirements.txt\n       uvicorn app:app --reload        then open http://127.0.0.1:8000/docs\n\nPaths:   /v1/...      phone and mini-app routes (Bearer JWT)\n         /ml/v1/...   recital worker on Hetzner (HMAC-signed, no bearer secret)\n         /v1/checks   served by the ML side: one synchronous photo or frame check\n\nReplies are wrapped as {\"success\": true, \"data\": ...}. Every error, including\nvalidation errors, is {\"statusCode\", \"success\": false, \"message\"}.\n\nUploads: the phone asks for an upload, PUTs the bytes, then completes it.\nSubmissions carry upload ids, never URLs. The server chooses the storage key\n(no user id in it) and hands ML fresh signed links.\n\nWorker signature: X-Tapatap-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>.\nRequests more than 300 s off are rejected. When ML_WORKER_SECRETS is set\n(comma separated, two during rotation) the HMAC is verified too.\n",
+    "description": "Eco-coin check APIs, contract v1 (FastAPI).\n\nPhoto check, video check, recital check and resubmission, aligned with the\nML Verifier Contract. Every route returns example data, so \"Try it out\" in\n/docs shows the reply shape. Input limits, the lease rules and the request\nsignature are checked for real, so the error replies can be tried too.\n\nRun:   pip install -r requirements.txt\n       uvicorn app:app --reload        then open http://127.0.0.1:8000/docs\n\nTest a real video: /live runs this flow against the live verifier (log in, pick the\nPaani option, upload an mp4, see the real result and the 29-stanza strip).\n\nPaths:   /v1/...      phone and mini-app routes (no login)\n         /ml/v1/...   recital worker on Hetzner (HMAC-signed, no bearer secret)\n         /v1/checks   served by the ML side: one synchronous photo or frame check\n\nReplies are wrapped as {\"success\": true, \"data\": ...}. Every error, including\nvalidation errors, is {\"statusCode\", \"success\": false, \"message\"}.\n\nUploads: the phone asks for an upload, PUTs the bytes, then completes it.\nSubmissions carry upload ids, never URLs. The server chooses the storage key\n(no user id in it) and hands ML fresh signed links.\n\nWorker signature: X-Tapatap-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>.\nRequests more than 300 s off are rejected. When ML_WORKER_SECRETS is set\n(comma separated, two during rotation) the HMAC is verified too.\n",
     "version": "1.0.0"
   },
   "paths": {
@@ -13,11 +13,6 @@
         ],
         "summary": "Admin: save the event's options (draft)",
         "operationId": "save_event_v1_verifier__template___version__events__eventId__put",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "template",
@@ -75,16 +70,6 @@
               }
             }
           },
-          "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Not found, or not yours",
             "content": {
@@ -125,11 +110,6 @@
         ],
         "summary": "Admin: publish and lock the options (409 if already published)",
         "operationId": "publish_event_v1_verifier__template___version__events__eventId__publish_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "template",
@@ -167,16 +147,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Ok_Event_"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -221,11 +191,6 @@
         ],
         "summary": "The options a user can submit for",
         "operationId": "options_v1_verifier__template___version__events__eventId__options_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "template",
@@ -263,16 +228,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Ok_list_EventOption__"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -339,16 +294,6 @@
               }
             }
           },
-          "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "422": {
             "description": "Body or path does not match the schema",
             "content": {
@@ -359,12 +304,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/v1/uploads/{uploadId}/complete": {
@@ -375,11 +315,6 @@
         "summary": "Finish the upload after all bytes are PUT",
         "description": "Returns status uploaded. The server then checks the file type, size and sha256 and moves it to ready (or rejected). 400 if a video part is missing; 409 if the upload is already rejected.",
         "operationId": "complete_upload_v1_uploads__uploadId__complete_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "uploadId",
@@ -415,16 +350,6 @@
           },
           "400": {
             "description": "Bad request: the body breaks a rule (limit, type or mismatch)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
             "content": {
               "application/json": {
                 "schema": {
@@ -474,11 +399,6 @@
         "summary": "Upload status, and fresh part URLs to resume a video",
         "description": "Use it after an app restart: missingParts lists only the parts the server has not received.",
         "operationId": "get_upload_v1_uploads__uploadId__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "uploadId",
@@ -498,16 +418,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Ok_UploadInfo_"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -543,11 +453,6 @@
         "summary": "Submit for checking, with upload ids",
         "description": "202 = accepted, the check runs in the background. Same body again = 200 with the stored status. Different data under a used seqNum = 409; use the next seqNum for a new attempt (idempotent on participationId + seqNum). 404 = an upload id is unknown or not yours; 409 = an upload is not ready yet. The server gives ML its own short-lived signed links.",
         "operationId": "submit_v1_verifier__template___version__submissions_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "template",
@@ -609,16 +514,6 @@
               }
             }
           },
-          "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "404": {
             "description": "Not found, or not yours",
             "content": {
@@ -659,11 +554,6 @@
         ],
         "summary": "Status and result (read on open; a recital can take up to 24 h, the phone gets a push)",
         "operationId": "status_v1_verifier__template___version__events__eventId__submissions__participationId___seqNum__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
         "parameters": [
           {
             "name": "template",
@@ -719,16 +609,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Ok_Status_"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -819,7 +699,7 @@
             }
           },
           "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "description": "Missing or bad worker signature (/ml/v1 and /v1/checks only)",
             "content": {
               "application/json": {
                 "schema": {
@@ -897,7 +777,7 @@
             "description": "Nothing to do"
           },
           "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "description": "Missing or bad worker signature (/ml/v1 and /v1/checks only)",
             "content": {
               "application/json": {
                 "schema": {
@@ -982,7 +862,7 @@
             }
           },
           "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "description": "Missing or bad worker signature (/ml/v1 and /v1/checks only)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1097,7 +977,7 @@
             }
           },
           "401": {
-            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "description": "Missing or bad worker signature (/ml/v1 and /v1/checks only)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3303,13 +3183,6 @@
         },
         "type": "object",
         "title": "VideoMetrics"
-      }
-    },
-    "securitySchemes": {
-      "HTTPBearer": {
-        "type": "http",
-        "description": "User JWT from /auth/signin",
-        "scheme": "bearer"
       }
     }
   }

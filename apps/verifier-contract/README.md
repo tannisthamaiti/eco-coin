@@ -5,7 +5,7 @@ A FastAPI contract for the photo, video and recital checks, aligned with the ML 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
 uvicorn app:app --reload     # Swagger at http://127.0.0.1:8000/docs
-pytest                       # 25 contract tests
+pytest                       # 27 contract tests
 bash deploy.sh               # Vercel (FastAPI zero-config)
 ```
 
@@ -35,3 +35,7 @@ bash deploy.sh               # Vercel (FastAPI zero-config)
 - The admin event routes (save, publish, options) only moved to `/v1`. The contract proposes dropping them and renaming `description` to `creatorNotes` (conflicts 1 and 4); that needs a decision first. In the ML request the option's description is already sent as `task.option.creatorNotes`, as data.
 - Thresholds stay on our side: recital PASS needs coverage ≥ 0.70 and in order, FAIL is below 0.40, anything else is UNCERTAIN. ML's `suggestedOutcome` is logged only.
 - Audio-only recitals (question Q1 for the ML team) are not in v1 yet.
+
+## Test a real video (/live)
+
+`/live` runs the v1 flow for real against the live verifier trial, with no login (the verifier runs it as its shared "demo" user with hourly limits): pick an event and its Paani (recitation) option, choose an mp4, and the page calls `POST /v1/uploads`, PUTs the 10 MB parts straight to R2, calls `/complete`, submits with the upload id and polls the status until the Hetzner worker's result arrives, with the 29-stanza strip. Requests to `/trial/*` are forwarded to the trial (vercel.json at the edge, with a FastAPI fallback in `app.py`). The R2 bucket needs a CORS rule allowing `PUT` from this site's address and exposing `ETag`.
