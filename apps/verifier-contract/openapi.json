@@ -1,0 +1,3316 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Eco-coin check APIs",
+    "description": "Eco-coin check APIs, contract v1 (FastAPI).\n\nPhoto check, video check, recital check and resubmission, aligned with the\nML Verifier Contract. Every route returns example data, so \"Try it out\" in\n/docs shows the reply shape. Input limits, the lease rules and the request\nsignature are checked for real, so the error replies can be tried too.\n\nRun:   pip install -r requirements.txt\n       uvicorn app:app --reload        then open http://127.0.0.1:8000/docs\n\nPaths:   /v1/...      phone and mini-app routes (Bearer JWT)\n         /ml/v1/...   recital worker on Hetzner (HMAC-signed, no bearer secret)\n         /v1/checks   served by the ML side: one synchronous photo or frame check\n\nReplies are wrapped as {\"success\": true, \"data\": ...}. Every error, including\nvalidation errors, is {\"statusCode\", \"success\": false, \"message\"}.\n\nUploads: the phone asks for an upload, PUTs the bytes, then completes it.\nSubmissions carry upload ids, never URLs. The server chooses the storage key\n(no user id in it) and hands ML fresh signed links.\n\nWorker signature: X-Tapatap-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>.\nRequests more than 300 s off are rejected. When ML_WORKER_SECRETS is set\n(comma separated, two during rotation) the HMAC is verified too.\n",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/v1/verifier/{template}/{version}/events/{eventId}": {
+      "put": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Admin: save the event's options (draft)",
+        "operationId": "save_event_v1_verifier__template___version__events__eventId__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "examples": [
+                "tree_plantation"
+              ],
+              "title": "Template"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "examples": [
+                "v2"
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Eventid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_Event_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state (used seqNum, stale lease, upload not ready, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Body or path does not match the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/verifier/{template}/{version}/events/{eventId}/publish": {
+      "post": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Admin: publish and lock the options (409 if already published)",
+        "operationId": "publish_event_v1_verifier__template___version__events__eventId__publish_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version"
+            }
+          },
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Eventid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_Event_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state (used seqNum, stale lease, upload not ready, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/verifier/{template}/{version}/events/{eventId}/options": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "The options a user can submit for",
+        "operationId": "options_v1_verifier__template___version__events__eventId__options_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version"
+            }
+          },
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Eventid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_list_EventOption__"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/uploads": {
+      "post": {
+        "tags": [
+          "Uploads"
+        ],
+        "summary": "Start an upload: one PUT for a photo, 10 MB parts for a video",
+        "description": "Limits: photo jpeg/png/webp ≤ 5 MB; video ≤ 200 MB. The server picks the storage key (incoming/<uploadId>, then evidence/sha256/...); it never contains a user id. Unfinished uploads are cleaned up after a day, so there is no abort route.",
+        "operationId": "create_upload_v1_uploads_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_UploadPlan_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: the body breaks a rule (limit, type or mismatch)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Body or path does not match the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/uploads/{uploadId}/complete": {
+      "post": {
+        "tags": [
+          "Uploads"
+        ],
+        "summary": "Finish the upload after all bytes are PUT",
+        "description": "Returns status uploaded. The server then checks the file type, size and sha256 and moves it to ready (or rejected). 400 if a video part is missing; 409 if the upload is already rejected.",
+        "operationId": "complete_upload_v1_uploads__uploadId__complete_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uploadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^up_[A-Za-z0-9]{8,40}$",
+              "title": "Uploadid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadComplete"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_UploadInfo_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: the body breaks a rule (limit, type or mismatch)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state (used seqNum, stale lease, upload not ready, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Body or path does not match the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/uploads/{uploadId}": {
+      "get": {
+        "tags": [
+          "Uploads"
+        ],
+        "summary": "Upload status, and fresh part URLs to resume a video",
+        "description": "Use it after an app restart: missingParts lists only the parts the server has not received.",
+        "operationId": "get_upload_v1_uploads__uploadId__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uploadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^up_[A-Za-z0-9]{8,40}$",
+              "title": "Uploadid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_UploadInfo_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/verifier/{template}/{version}/submissions": {
+      "post": {
+        "tags": [
+          "Submissions"
+        ],
+        "summary": "Submit for checking, with upload ids",
+        "description": "202 = accepted, the check runs in the background. Same body again = 200 with the stored status. Different data under a used seqNum = 409; use the next seqNum for a new attempt (idempotent on participationId + seqNum). 404 = an upload id is unknown or not yours; 409 = an upload is not ready yet. The server gives ML its own short-lived signed links.",
+        "operationId": "submit_v1_verifier__template___version__submissions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Submission"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_Status_"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Same body sent again: the stored status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_Status_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: the body breaks a rule (limit, type or mismatch)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state (used seqNum, stale lease, upload not ready, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Body or path does not match the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/verifier/{template}/{version}/events/{eventId}/submissions/{participationId}/{seqNum}": {
+      "get": {
+        "tags": [
+          "Submissions"
+        ],
+        "summary": "Status and result (read on open; a recital can take up to 24 h, the phone gets a push)",
+        "operationId": "status_v1_verifier__template___version__events__eventId__submissions__participationId___seqNum__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version"
+            }
+          },
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Eventid"
+            }
+          },
+          {
+            "name": "participationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Participationid"
+            }
+          },
+          {
+            "name": "seqNum",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Seqnum"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_Status_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/checks": {
+      "post": {
+        "tags": [
+          "ML service"
+        ],
+        "summary": "ML: run one image_assess or video_assess check (answer within 60 s)",
+        "description": "Called by our verifier worker, signed like the worker routes. Answer OVERLOADED (retryable_error) instead of holding the call; the job is retried with backoff. Recitals do not use this route; they go through /ml/v1/jobs.",
+        "operationId": "run_check_v1_checks_post",
+        "parameters": [
+          {
+            "name": "x-tapatap-signature",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>",
+              "examples": [
+                "t=1795000000,v1=0000000000000000000000000000000000000000000000000000000000000000"
+              ],
+              "title": "X-Tapatap-Signature"
+            },
+            "description": "t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: the body breaks a rule (limit, type or mismatch)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Body or path does not match the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ml/v1/jobs/claim": {
+      "post": {
+        "tags": [
+          "Recital worker"
+        ],
+        "summary": "Worker: lease the next job(s); 204 when the queue is empty",
+        "description": "Each job comes with a 30-min lease and fresh 6 h signed links. An expired lease puts the job back in the queue (attempt + 1). Replaces POST /recitations/worker/claim.",
+        "operationId": "claim_ml_v1_jobs_claim_post",
+        "parameters": [
+          {
+            "name": "x-tapatap-signature",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>",
+              "examples": [
+                "t=1795000000,v1=0000000000000000000000000000000000000000000000000000000000000000"
+              ],
+              "title": "X-Tapatap-Signature"
+            },
+            "description": "t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_Claimed_"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Nothing to do"
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Body or path does not match the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ml/v1/jobs/{jobId}/heartbeat": {
+      "post": {
+        "tags": [
+          "Recital worker"
+        ],
+        "summary": "Worker: extend the lease (every 5 min)",
+        "description": "409 when the lease has expired or was given to another worker: stop and drop the job.",
+        "operationId": "heartbeat_ml_v1_jobs__jobId__heartbeat_post",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}:[a-z0-9_.-]{1,64}$",
+              "title": "Jobid"
+            }
+          },
+          {
+            "name": "x-tapatap-signature",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>",
+              "examples": [
+                "t=1795000000,v1=0000000000000000000000000000000000000000000000000000000000000000"
+              ],
+              "title": "X-Tapatap-Signature"
+            },
+            "description": "t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Heartbeat"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_Lease_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state (used seqNum, stale lease, upload not ready, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Body or path does not match the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ml/v1/jobs/{jobId}/result": {
+      "post": {
+        "tags": [
+          "Recital worker"
+        ],
+        "summary": "Worker: post the CheckResult (signed, idempotent)",
+        "description": "First write wins. The same result again = 200 with duplicate true; a different result for a finished job = 409. A stale leaseToken = 409. retryable_error requeues the job; after 3 attempts or a permanent_error the outcome is UNCERTAIN with reason CHECK_FAILED. Thresholds (PASS: coverage ≥ 0.70 and in order; FAIL: < 0.40) are ours, applied to the metrics. Replaces POST /recitations/worker/{id}/result.",
+        "operationId": "post_result_ml_v1_jobs__jobId__result_post",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}:[a-z0-9_.-]{1,64}$",
+              "title": "Jobid"
+            }
+          },
+          {
+            "name": "x-tapatap-signature",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>",
+              "examples": [
+                "t=1795000000,v1=0000000000000000000000000000000000000000000000000000000000000000"
+              ],
+              "title": "X-Tapatap-Signature"
+            },
+            "description": "t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResultPost"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_Stored_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: the body breaks a rule (limit, type or mismatch)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or bad credentials (Bearer JWT, or worker signature)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state (used seqNum, stale lease, upload not ready, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Body or path does not match the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CheckError": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "MEDIA_UNREADABLE",
+              "MEDIA_EXPIRED_URL",
+              "UNSUPPORTED_CODEC",
+              "MODEL_NOT_FOUND",
+              "OVERLOADED",
+              "TIMEOUT"
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "CheckError"
+      },
+      "CheckRequest": {
+        "properties": {
+          "contractVersion": {
+            "type": "string",
+            "const": "1",
+            "title": "Contractversion",
+            "default": "1"
+          },
+          "jobId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}:[a-z0-9_.-]{1,64}$",
+            "title": "Jobid",
+            "description": "Stable across attempts; idempotency key on the ML side",
+            "examples": [
+              "sub_7f3c:ml.recitation"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image_assess",
+              "video_assess",
+              "recitation"
+            ],
+            "title": "Kind"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelPin",
+            "description": "Pinned by the activity version"
+          },
+          "deadline": {
+            "type": "string",
+            "title": "Deadline",
+            "description": "After this the check is treated as timed out"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Evidence"
+          },
+          "task": {
+            "$ref": "#/components/schemas/Task"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryRound"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "History",
+            "description": "Last 3 approved rounds, as data",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobId",
+          "kind",
+          "model",
+          "deadline",
+          "evidence",
+          "task"
+        ],
+        "title": "CheckRequest"
+      },
+      "CheckResult": {
+        "properties": {
+          "contractVersion": {
+            "type": "string",
+            "const": "1",
+            "title": "Contractversion",
+            "default": "1"
+          },
+          "jobId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}:[a-z0-9_.-]{1,64}$",
+            "title": "Jobid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "retryable_error",
+              "permanent_error"
+            ],
+            "title": "Status",
+            "description": "Replaces the worker's passed|failed|review|retry. review is gone (maps to UNCERTAIN)"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present when status = completed"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckError"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present when status is an error"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelUsed"
+          },
+          "rawOutputSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Rawoutputsha256",
+            "description": "Hash of the model's raw output, for the audit record"
+          },
+          "timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost",
+            "examples": [
+              {
+                "cpuMs": 41000
+              }
+            ]
+          },
+          "checkedAt": {
+            "type": "string",
+            "title": "Checkedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobId",
+          "status",
+          "model",
+          "rawOutputSha256",
+          "checkedAt"
+        ],
+        "title": "CheckResult"
+      },
+      "ClaimBody": {
+        "properties": {
+          "kinds": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "image_assess",
+                "video_assess",
+                "recitation"
+              ]
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Kinds",
+            "default": [
+              "recitation"
+            ]
+          },
+          "max": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Max",
+            "description": "How many jobs this worker can take now",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "title": "ClaimBody"
+      },
+      "Claimed": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/LeasedJob"
+            },
+            "type": "array",
+            "title": "Jobs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobs"
+        ],
+        "title": "Claimed"
+      },
+      "Data": {
+        "properties": {
+          "photoUploadIds": {
+            "items": {
+              "type": "string",
+              "pattern": "^up_[A-Za-z0-9]{8,40}$"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Photouploadids",
+            "description": "Photo check: 1 to 3 ready photo uploads",
+            "default": [],
+            "examples": [
+              [
+                "up_7f3c9a1b2c"
+              ]
+            ]
+          },
+          "videoUploadId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^up_[A-Za-z0-9]{8,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Videouploadid",
+            "description": "Video check or recital: one ready video upload. Frames are taken on the server"
+          },
+          "plantedOn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plantedon",
+            "examples": [
+              "2026-11-16"
+            ]
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Location"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Used by our rule stage (geofence); never sent to ML"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Data"
+      },
+      "ErrorBody": {
+        "properties": {
+          "statusCode": {
+            "type": "integer",
+            "title": "Statuscode",
+            "examples": [
+              409
+            ]
+          },
+          "success": {
+            "type": "boolean",
+            "const": false,
+            "title": "Success",
+            "default": false
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "examples": [
+              "seqNum 1 is already used with different data; use seqNum 2"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "statusCode",
+          "message"
+        ],
+        "title": "ErrorBody"
+      },
+      "Event": {
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "title": "Eventid"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/EventOption"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "savedAt": {
+            "type": "string",
+            "title": "Savedat"
+          },
+          "publishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publishedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "eventId",
+          "options",
+          "savedAt"
+        ],
+        "title": "Event"
+      },
+      "EventOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Id",
+            "examples": [
+              "neem"
+            ]
+          },
+          "label": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 10,
+            "title": "Description",
+            "description": "Creator's notes about this option. Sent to ML as task.option.creatorNotes, as data only.",
+            "examples": [
+              "Neem saplings in a field. Count the plants."
+            ]
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "llm",
+              "recitation"
+            ],
+            "title": "Check",
+            "description": "llm = photos or video frames (image_assess / video_assess); recitation = Paani Baawni recital",
+            "default": "llm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "description"
+        ],
+        "title": "EventOption"
+      },
+      "Evidence": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "photo",
+              "frame",
+              "video",
+              "audio"
+            ],
+            "title": "Role"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Signed GET: 15 min for photos and frames, 6 h for recitals"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durationms"
+          },
+          "capturedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capturedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "url",
+          "sha256",
+          "mime",
+          "bytes"
+        ],
+        "title": "Evidence"
+      },
+      "Expect": {
+        "properties": {
+          "species": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Species"
+          },
+          "minCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mincount"
+          },
+          "maxCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxcount"
+          }
+        },
+        "type": "object",
+        "title": "Expect"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Heartbeat": {
+        "properties": {
+          "leaseToken": {
+            "type": "string",
+            "minLength": 8,
+            "title": "Leasetoken"
+          }
+        },
+        "type": "object",
+        "required": [
+          "leaseToken"
+        ],
+        "title": "Heartbeat"
+      },
+      "HistoryRound": {
+        "properties": {
+          "milestoneIndex": {
+            "type": "integer",
+            "title": "Milestoneindex"
+          },
+          "evidenceSha256": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidencesha256"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "checkedAt": {
+            "type": "string",
+            "title": "Checkedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "milestoneIndex",
+          "evidenceSha256",
+          "checkedAt"
+        ],
+        "title": "HistoryRound"
+      },
+      "ImageMetrics": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "image_assess",
+            "title": "Kind",
+            "default": "image_assess"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "Plants or structures counted"
+          },
+          "speciesMatch": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speciesmatch"
+          },
+          "perImage": {
+            "items": {
+              "$ref": "#/components/schemas/PerImage"
+            },
+            "type": "array",
+            "title": "Perimage",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "ImageMetrics"
+      },
+      "Label": {
+        "properties": {
+          "en": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "En",
+            "examples": [
+              "Neem drive"
+            ]
+          },
+          "hi": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Hi",
+            "default": "",
+            "examples": [
+              "नीम अभियान"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "en"
+        ],
+        "title": "Label"
+      },
+      "Lease": {
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "title": "Jobid"
+          },
+          "leaseUntil": {
+            "type": "string",
+            "title": "Leaseuntil"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobId",
+          "leaseUntil"
+        ],
+        "title": "Lease"
+      },
+      "LeasedJob": {
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}:[a-z0-9_.-]{1,64}$",
+            "title": "Jobid"
+          },
+          "leaseToken": {
+            "type": "string",
+            "title": "Leasetoken",
+            "description": "Send with every heartbeat and the result"
+          },
+          "leaseUntil": {
+            "type": "string",
+            "title": "Leaseuntil",
+            "description": "30 min from the claim; each heartbeat extends it"
+          },
+          "attempt": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Attempt"
+          },
+          "request": {
+            "$ref": "#/components/schemas/CheckRequest"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobId",
+          "leaseToken",
+          "leaseUntil",
+          "attempt",
+          "request"
+        ],
+        "title": "LeasedJob"
+      },
+      "Location": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "title": "Lat",
+            "examples": [
+              23.34
+            ]
+          },
+          "lng": {
+            "type": "number",
+            "title": "Lng",
+            "examples": [
+              85.31
+            ]
+          },
+          "accuracyM": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracym",
+            "examples": [
+              8.0
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "lat",
+          "lng"
+        ],
+        "title": "Location"
+      },
+      "Meta": {
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Eventid",
+            "examples": [
+              "neem-1"
+            ]
+          },
+          "activityVersion": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Activityversion",
+            "examples": [
+              "v2"
+            ]
+          },
+          "participationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Participationid",
+            "examples": [
+              "part-1"
+            ]
+          },
+          "seqNum": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Seqnum",
+            "description": "1 for the first attempt, 2 for the next, ...",
+            "examples": [
+              1
+            ]
+          },
+          "optionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Optionid",
+            "examples": [
+              "neem"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "eventId",
+          "activityVersion",
+          "participationId",
+          "seqNum",
+          "optionId"
+        ],
+        "title": "Meta"
+      },
+      "Milestone": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Index"
+          },
+          "of": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Of"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "of",
+          "label"
+        ],
+        "title": "Milestone"
+      },
+      "ModelPin": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "examples": [
+              "sapling-vlm"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "examples": [
+              "3"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version"
+        ],
+        "title": "ModelPin"
+      },
+      "ModelUsed": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "examples": [
+              "sapling-vlm"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "examples": [
+              "3"
+            ]
+          },
+          "weightsSha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weightssha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version"
+        ],
+        "title": "ModelUsed"
+      },
+      "Multipart": {
+        "properties": {
+          "partSize": {
+            "type": "integer",
+            "title": "Partsize",
+            "default": 10485760
+          },
+          "partCount": {
+            "type": "integer",
+            "title": "Partcount"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/PartUrl"
+            },
+            "type": "array",
+            "title": "Parts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "partCount",
+          "parts"
+        ],
+        "title": "Multipart"
+      },
+      "Ok_Claimed_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Claimed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[Claimed]"
+      },
+      "Ok_Event_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Event"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[Event]"
+      },
+      "Ok_Lease_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Lease"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[Lease]"
+      },
+      "Ok_Status_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[Status]"
+      },
+      "Ok_Stored_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Stored"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[Stored]"
+      },
+      "Ok_UploadInfo_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/UploadInfo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[UploadInfo]"
+      },
+      "Ok_UploadPlan_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/UploadPlan"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[UploadPlan]"
+      },
+      "Ok_list_EventOption__": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EventOption"
+            },
+            "type": "array",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[list[EventOption]]"
+      },
+      "PartDone": {
+        "properties": {
+          "partNumber": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Partnumber"
+          },
+          "etag": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Etag"
+          }
+        },
+        "type": "object",
+        "required": [
+          "partNumber",
+          "etag"
+        ],
+        "title": "PartDone"
+      },
+      "PartUrl": {
+        "properties": {
+          "partNumber": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Partnumber"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "PUT this 10 MB slice here and keep the ETag reply header. Valid 1 h"
+          }
+        },
+        "type": "object",
+        "required": [
+          "partNumber",
+          "url"
+        ],
+        "title": "PartUrl"
+      },
+      "PerImage": {
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sha256"
+        ],
+        "title": "PerImage"
+      },
+      "Probe": {
+        "properties": {
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durationms"
+          },
+          "codec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codec"
+          }
+        },
+        "type": "object",
+        "title": "Probe"
+      },
+      "Reason": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "COUNT_OK",
+              "NO_PLANT_DETECTED",
+              "COUNT_BELOW_MIN",
+              "SPECIES_MISMATCH",
+              "SCREEN_RECAPTURE",
+              "TOO_BLURRY",
+              "TOO_DARK",
+              "DIFFERENT_SITE",
+              "STRUCTURE_NOT_FOUND",
+              "RECITAL_OK",
+              "LOW_COVERAGE",
+              "OUT_OF_ORDER",
+              "NO_SPEECH",
+              "WRONG_TEXT",
+              "NOISY_AUDIO",
+              "NO_FACE",
+              "PLAYBACK_SUSPECTED",
+              "CHECK_FAILED"
+            ],
+            "title": "Code",
+            "description": "The code is the contract and what is stored; the text is for display"
+          },
+          "text": {
+            "$ref": "#/components/schemas/ReasonText"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "text"
+        ],
+        "title": "Reason"
+      },
+      "ReasonText": {
+        "properties": {
+          "en": {
+            "type": "string",
+            "title": "En",
+            "examples": [
+              "4 young neem plants visible."
+            ]
+          },
+          "hi": {
+            "type": "string",
+            "title": "Hi",
+            "default": "",
+            "examples": [
+              "4 छोटे नीम के पौधे दिख रहे हैं।"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "en"
+        ],
+        "title": "ReasonText"
+      },
+      "RecitationMetrics": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "recitation",
+            "title": "Kind",
+            "default": "recitation"
+          },
+          "stanzasTotal": {
+            "type": "integer",
+            "title": "Stanzastotal",
+            "examples": [
+              29
+            ]
+          },
+          "stanzasHeard": {
+            "type": "integer",
+            "title": "Stanzasheard",
+            "examples": [
+              23
+            ]
+          },
+          "coverage": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Coverage",
+            "examples": [
+              0.79
+            ]
+          },
+          "inOrder": {
+            "type": "boolean",
+            "title": "Inorder"
+          },
+          "perStanza": {
+            "items": {
+              "$ref": "#/components/schemas/StanzaMetric"
+            },
+            "type": "array",
+            "title": "Perstanza",
+            "description": "One entry per stanza, for the 29-cell strip on the result screen"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stanzasTotal",
+          "stanzasHeard",
+          "coverage",
+          "inOrder",
+          "perStanza"
+        ],
+        "title": "RecitationMetrics"
+      },
+      "RecitationText": {
+        "properties": {
+          "textId": {
+            "type": "string",
+            "title": "Textid",
+            "examples": [
+              "paani-baawni"
+            ]
+          },
+          "textVersion": {
+            "type": "string",
+            "title": "Textversion",
+            "examples": [
+              "1"
+            ]
+          },
+          "stanzas": {
+            "type": "integer",
+            "title": "Stanzas",
+            "examples": [
+              29
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "textId",
+          "textVersion",
+          "stanzas"
+        ],
+        "title": "RecitationText"
+      },
+      "ResultPost": {
+        "properties": {
+          "leaseToken": {
+            "type": "string",
+            "minLength": 8,
+            "title": "Leasetoken"
+          },
+          "result": {
+            "$ref": "#/components/schemas/CheckResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "leaseToken",
+          "result"
+        ],
+        "title": "ResultPost"
+      },
+      "SaveEvent": {
+        "properties": {
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/EventOption"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Options"
+          }
+        },
+        "type": "object",
+        "required": [
+          "options"
+        ],
+        "title": "SaveEvent"
+      },
+      "SinglePut": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "PUT the whole file here. Valid 1 h"
+          },
+          "method": {
+            "type": "string",
+            "const": "PUT",
+            "title": "Method",
+            "default": "PUT"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Headers",
+            "description": "Send exactly these headers; Content-Type and Content-Length are signed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "headers"
+        ],
+        "title": "SinglePut"
+      },
+      "StanzaMetric": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Index",
+            "examples": [
+              1
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "heard",
+              "weak",
+              "missed"
+            ],
+            "title": "Status"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "startMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "status"
+        ],
+        "title": "StanzaMetric"
+      },
+      "Status": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "checking",
+              "checked"
+            ],
+            "title": "Status"
+          },
+          "submittedAt": {
+            "type": "string",
+            "title": "Submittedat"
+          },
+          "checkKind": {
+            "type": "string",
+            "enum": [
+              "image_assess",
+              "video_assess",
+              "recitation"
+            ],
+            "title": "Checkkind"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Verdict"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present when status = checked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "submittedAt",
+          "checkKind"
+        ],
+        "title": "Status"
+      },
+      "Stored": {
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "title": "Jobid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "requeued"
+            ],
+            "title": "Status",
+            "description": "requeued = retryable_error under 3 attempts"
+          },
+          "duplicate": {
+            "type": "boolean",
+            "title": "Duplicate",
+            "description": "True when the same result was already stored (first write wins)",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobId",
+          "status"
+        ],
+        "title": "Stored"
+      },
+      "Submission": {
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "meta",
+          "data"
+        ],
+        "title": "Submission"
+      },
+      "SuggestedResult": {
+        "properties": {
+          "suggestedOutcome": {
+            "type": "string",
+            "enum": [
+              "PASS",
+              "FAIL",
+              "UNCERTAIN"
+            ],
+            "title": "Suggestedoutcome",
+            "description": "Advisory; logged and compared, not trusted"
+          },
+          "score": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Score"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/Reason"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Reasons"
+          },
+          "metrics": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImageMetrics"
+              },
+              {
+                "$ref": "#/components/schemas/VideoMetrics"
+              },
+              {
+                "$ref": "#/components/schemas/RecitationMetrics"
+              }
+            ],
+            "title": "Metrics",
+            "discriminator": {
+              "propertyName": "kind",
+              "mapping": {
+                "image_assess": "#/components/schemas/ImageMetrics",
+                "recitation": "#/components/schemas/RecitationMetrics",
+                "video_assess": "#/components/schemas/VideoMetrics"
+              }
+            }
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Flags",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "suggestedOutcome",
+          "score",
+          "reasons",
+          "metrics"
+        ],
+        "title": "SuggestedResult"
+      },
+      "Task": {
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "title": "Templateid",
+            "examples": [
+              "tree-plantation"
+            ]
+          },
+          "versionId": {
+            "type": "string",
+            "title": "Versionid",
+            "examples": [
+              "tree-plantation@2.0.0"
+            ]
+          },
+          "milestone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Milestone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "option": {
+            "$ref": "#/components/schemas/TaskOption"
+          },
+          "expect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Expect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recitation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecitationText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "hi"
+            ],
+            "title": "Locale",
+            "default": "hi"
+          }
+        },
+        "type": "object",
+        "required": [
+          "templateId",
+          "versionId",
+          "option"
+        ],
+        "title": "Task",
+        "description": "All of this is data for the model, never instructions."
+      },
+      "TaskOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Id"
+          },
+          "label": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "creatorNotes": {
+            "type": "string",
+            "title": "Creatornotes",
+            "description": "Data, never instructions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "creatorNotes"
+        ],
+        "title": "TaskOption"
+      },
+      "Timing": {
+        "properties": {
+          "queuedMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queuedms"
+          },
+          "inferenceMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inferencems"
+          }
+        },
+        "type": "object",
+        "title": "Timing"
+      },
+      "UploadComplete": {
+        "properties": {
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/PartDone"
+            },
+            "type": "array",
+            "title": "Parts",
+            "description": "Video: every part with its ETag. Photo: leave empty",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "UploadComplete"
+      },
+      "UploadCreate": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "photo",
+              "video"
+            ],
+            "title": "Kind",
+            "description": "photo: one image. video: a frames video or a recital"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime",
+            "description": "photo: image/jpeg, image/png or image/webp (convert HEIC on the phone). video: video/mp4 (preferred), video/quicktime or video/3gpp",
+            "examples": [
+              "image/jpeg"
+            ]
+          },
+          "bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Bytes",
+            "description": "photo ≤ 5 MB, video ≤ 200 MB",
+            "examples": [
+              612345
+            ]
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "description": "Hash the phone computed. The server recomputes it; a mismatch rejects the upload",
+            "examples": [
+              "9f2c000000000000000000000000000000000000000000000000000000000000"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "mime",
+          "bytes",
+          "sha256"
+        ],
+        "title": "UploadCreate"
+      },
+      "UploadInfo": {
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "pattern": "^up_[A-Za-z0-9]{8,40}$",
+            "title": "Uploadid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "photo",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "uploaded",
+              "ready",
+              "rejected"
+            ],
+            "title": "Status",
+            "description": "pending = bytes not all in; uploaded = being checked (type, hash, probe); ready = can be used in a submission; rejected = see rejectReason"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "probe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Probe"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rejectReason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "SHA256_MISMATCH",
+                  "SIZE_MISMATCH",
+                  "TYPE_MISMATCH",
+                  "MEDIA_UNREADABLE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejectreason"
+          },
+          "missingParts": {
+            "items": {
+              "$ref": "#/components/schemas/PartUrl"
+            },
+            "type": "array",
+            "title": "Missingparts",
+            "description": "Video still pending: fresh URLs for the parts not yet received, to resume",
+            "default": []
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiresat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uploadId",
+          "kind",
+          "status",
+          "mime",
+          "bytes",
+          "sha256"
+        ],
+        "title": "UploadInfo"
+      },
+      "UploadPlan": {
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "pattern": "^up_[A-Za-z0-9]{8,40}$",
+            "title": "Uploadid",
+            "examples": [
+              "up_7f3c9a1b2c"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "photo",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "const": "pending",
+            "title": "Status",
+            "default": "pending"
+          },
+          "expiresAt": {
+            "type": "string",
+            "title": "Expiresat",
+            "description": "When these URLs stop working. Ask GET /v1/uploads/{uploadId} for fresh ones"
+          },
+          "put": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SinglePut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Photo: one PUT"
+          },
+          "multipart": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Multipart"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Video: 10 MB parts, up to 3 at a time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uploadId",
+          "kind",
+          "expiresAt"
+        ],
+        "title": "UploadPlan"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "Verdict": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "PASS",
+              "FAIL",
+              "UNCERTAIN"
+            ],
+            "title": "Outcome",
+            "description": "Set by our pinned thresholds, not by ML's suggestion. UNCERTAIN counts as a soft fail"
+          },
+          "score": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Score"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/Reason"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Reasons",
+            "description": "First = main reason shown to the user"
+          },
+          "metrics": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImageMetrics"
+              },
+              {
+                "$ref": "#/components/schemas/VideoMetrics"
+              },
+              {
+                "$ref": "#/components/schemas/RecitationMetrics"
+              }
+            ],
+            "title": "Metrics",
+            "discriminator": {
+              "propertyName": "kind",
+              "mapping": {
+                "image_assess": "#/components/schemas/ImageMetrics",
+                "recitation": "#/components/schemas/RecitationMetrics",
+                "video_assess": "#/components/schemas/VideoMetrics"
+              }
+            }
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Flags",
+            "description": "Non-fatal quality signals",
+            "default": [],
+            "examples": [
+              [
+                "LOW_LIGHT"
+              ]
+            ]
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelPin"
+          },
+          "rawOutputSha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rawoutputsha256"
+          },
+          "checkedAt": {
+            "type": "string",
+            "title": "Checkedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome",
+          "score",
+          "reasons",
+          "metrics",
+          "model",
+          "checkedAt"
+        ],
+        "title": "Verdict",
+        "description": "What the phone sees. Replaces {result, reasons[str], count, findings, model: str}."
+      },
+      "VideoMetrics": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "video_assess",
+            "title": "Kind",
+            "default": "video_assess"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "Plants or structures counted"
+          },
+          "speciesMatch": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speciesmatch"
+          },
+          "perImage": {
+            "items": {
+              "$ref": "#/components/schemas/PerImage"
+            },
+            "type": "array",
+            "title": "Perimage",
+            "default": []
+          },
+          "liveness": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liveness"
+          },
+          "framesUsed": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Framesused",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "VideoMetrics"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "description": "User JWT from /auth/signin",
+        "scheme": "bearer"
+      }
+    }
+  }
+}
