@@ -400,6 +400,41 @@ export function createVerifier(deps: VerifierDeps) {
     }
   }
 
+  /**
+   * Contract v1 POST /v1/checks: one photo or video-frames check, run now and not stored.
+   * The option comes in the request (task.option), so no event lookup; the images are
+   * fetched from the signed URLs. Returns the LLM verdict and what it ran on.
+   */
+  async function checkOnce(template: string, version: string,
+    req: { option: EventOption; imageUrls: string[]; media?: string; notes?: string }) {
+    const catalog = await catalogOrThrow(template, version);
+    const build = inputBuilderFor(template, version);
+    if (!build) throw new ApiError(404, `No input builder for ${template} ${version}.`);
+    const envelope = {
+      meta: { eventId: "check", activityVersion: version, participationId: "check", seqNum: 1, optionId: req.option.id },
+      data: { photoUrls: req.imageUrls.slice(0, 3), ...(req.media ? { media: req.media } : {}), ...(req.notes ? { notes: req.notes } : {}) },
+    };
+    const inputs = build({ envelope, option: req.option, history: [] });
+    const parts: JudgePart[] = [{ type: "text", text: fillTemplate(catalog.master, inputs.vars) }];
+    let unreadable = 0;
+    for (const url of inputs.imageUrls) {
+      const jpeg = deps.loadImage ? await deps.loadImage(url).catch(() => null) : null;
+      if (jpeg) parts.push({ type: "image", jpeg }); else unreadable++;
+    }
+    if (parts.length === 1) return { unreadable, verdict: null, model: "", raw: "" };
+    let answer: LlmVerdict | null = null;
+    let model = "";
+    let raw = "";
+    for (let attempt = 0; attempt < 2 && !answer; attempt++) {
+      const out = await judge({ system: catalog.system, user: parts });
+      model = out.model;
+      raw = JSON.stringify(out.value);
+      const parsed = LlmVerdictSchema.safeParse(out.value);
+      if (parsed.success) answer = parsed.data;
+    }
+    return { unreadable, verdict: answer ?? uncertain("The model's answer could not be read, so a person should look at this."), model, raw };
+  }
+
   // ---------------------------------------------------------------- recitation (checked on Hetzner)
   //
   //   external/recitation/jobs/<jobId>.json            the job: which submission, which video
@@ -746,7 +781,7 @@ export function createVerifier(deps: VerifierDeps) {
 
   return {
     saveEvent, publishEvent, getEvent, listEvents, options, submit, status, claimRecitation, finishRecitation,
-    claimJob, heartbeatJob, finishJob, recitalMetrics,
+    claimJob, heartbeatJob, finishJob, recitalMetrics, checkOnce,
     /** Waits until queued checks finish (tests, and serverless hosts that must not return early). */
     idle: () => queue,
   };

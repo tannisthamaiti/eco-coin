@@ -7,7 +7,7 @@ import {
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { SubmissionEnvelopeSchema, type VerifierSubmissionStatus } from "@repo/shared";
+import { SaveEventSchema, SubmissionEnvelopeSchema, type VerifierSubmissionStatus } from "@repo/shared";
 import { z } from "zod";
 import { verifierPrefix, verifierR2FromEnv } from "../../../api/src/modules/verifier/verifier.store.js";
 import { readSession } from "../auth.js";
@@ -22,6 +22,11 @@ import { TEMPLATE, body, query, send, setup, takeCheckSlot, type Req, type Res }
  *   GET  /v1/uploads/:uploadId                         r=get        -> UploadInfo, fresh URLs for missing parts
  *   POST /v1/verifier/:template/:version/submissions   r=submit     -> 202 Status
  *   GET  /v1/verifier/:template/:version/events/:eventId/submissions/:participationId/:seqNum   r=status
+ *   GET  /v1/verifier/:template/:version/events/:eventId/options       r=options    -> the published options
+ *   PUT  /v1/verifier/:template/:version/events/:eventId               r=event      -> save the draft
+ *   POST /v1/verifier/:template/:version/events/:eventId/publish       r=publish    -> publish and lock
+ *
+ * Saving and publishing are open too (Tannistha, 2026-11-24): the front end handles login.
  *
  * No login is needed (Tannistha, 2026-11-24): without the trial's session cookie a request
  * runs as the shared "demo" user, limited to DEMO_UPLOADS_PER_HOUR uploads and the trial's
@@ -83,10 +88,23 @@ export default async function v1(req: Req, res: Res) {
     if (r === "create" && req.method === "POST") return ok(res, 201, await createUpload(user, UploadCreateSchema.parse(await body(req))));
     if (r === "complete" && req.method === "POST") return ok(res, 200, await completeUpload(user, query(req, "id"), await body(req)));
     if (r === "get" && req.method === "GET") return ok(res, 200, await uploadInfo(await recordOf(user, query(req, "id"))));
-    if (r === "submit" && req.method === "POST") return submit(req, res, user, role);
+    if (r === "submit" && req.method === "POST") return await submit(req, res, user, role);
     if (r === "events" && req.method === "GET") return ok(res, 200, await listForLive());
     if (r === "status" && req.method === "GET") return ok(res, 200, await statusOf(user));
+    if (r === "options" && req.method === "GET") return ok(res, 200, await setup().verifier.options(eventTemplate(), query(req, "version"), query(req, "eventId")));
+    if (r === "event" && req.method === "PUT") {
+      const dto = SaveEventSchema.parse(await body(req));
+      return ok(res, 200, await setup().verifier.saveEvent(eventTemplate(), query(req, "version"), query(req, "eventId"), dto));
+    }
+    if (r === "publish" && req.method === "POST") {
+      return ok(res, 200, await setup().verifier.publishEvent(eventTemplate(), query(req, "version"), query(req, "eventId")));
+    }
     throw new Fail(404, "No such route.");
+
+    function eventTemplate() {
+      if (query(req, "template") !== TEMPLATE) throw new Fail(404, `Use template ${TEMPLATE}.`);
+      return TEMPLATE;
+    }
 
     /** Not in the contract: the published events and their options, for the /live test page. */
     async function listForLive() {
