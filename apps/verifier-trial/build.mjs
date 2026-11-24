@@ -38,6 +38,10 @@ fs.writeFileSync(
       { source: "/api/help/chat", destination: "https://upload.escache.org/ecocoin/help/api/help/chat" },
       { source: "/api/v1/recitations/worker/claim", destination: "/api/recitation-worker?action=claim" },
       { source: "/api/v1/recitations/worker/:id/result", destination: "/api/recitation-worker?action=result&id=:id" },
+      // ML verifier contract v1: leased, signed recital jobs (src/api/ml-jobs.ts).
+      { source: "/ml/v1/jobs/claim", destination: "/api/ml-jobs?action=claim" },
+      { source: "/ml/v1/jobs/:id/heartbeat", destination: "/api/ml-jobs?action=heartbeat&id=:id" },
+      { source: "/ml/v1/jobs/:id/result", destination: "/api/ml-jobs?action=result&id=:id" },
     ],
   }, null, 2),
 );

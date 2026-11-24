@@ -8,7 +8,11 @@ import {
   type VerifierSubmissionStatus,
   type VerifierVerdict,
   type WorkerResultDto,
+  type CheckResultDto,
+  ML_CONTRACT_VERSION,
+  RECITATION_STANZAS,
 } from "@repo/shared";
+import { randomUUID } from "crypto";
 import { ApiError } from "../../utils/api-response.js";
 import { CatalogError, loadCatalog, sha256 } from "./verifier.catalog.js";
 import { NoopVerifierIndex, type IndexRow, type VerifierIndex } from "./verifier.index.js";
@@ -73,6 +77,16 @@ type ExternalJob = {
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** A failed recital with fewer than this share of stanzas even possibly heard is treated as "no recitation in it". */
 const NOTHING_HEARD_SHARE = 0.1;
+/** Recital thresholds (contract v1: ours, applied to the worker's metrics). PASS needs this share heard and in order. */
+const RECITAL_PASS_COVERAGE = 0.7;
+/** FAIL below this share heard; anything between is UNCERTAIN. */
+const RECITAL_FAIL_COVERAGE = 0.4;
+/** Contract v1 job id of a recital: <job id>:ml.recitation. */
+const RECITAL_STAGE = "ml.recitation";
+/** The recital worker's model, as named in the CheckRequest. */
+const RECITAL_MODEL = { id: "paani-mms-fa-int8", version: "1" };
+/** A recital result is promised within a day. */
+const RECITAL_DEADLINE_MS = 24 * 60 * 60 * 1000;
 const pad = (n: number) => String(n).padStart(6, "0");
 
 type Stored = { envelope: SubmissionEnvelope; payloadSha256: string; submittedAt: string; userId: string; template: string; version: string };
@@ -392,6 +406,8 @@ export function createVerifier(deps: VerifierDeps) {
   //   external/recitation/queue/<submitted>-<jobId>    waiting for the worker; removed once decided
   //   external/recitation/leases/<jobId>/<n>.json      the worker's n-th claim, written once
   //   external/recitation/released/<jobId>/<n>.json    claim n gave up (retry), no need to wait
+  //   external/recitation/heartbeats/<jobId>/<n>.json  claim n's last heartbeat (contract v1), overwritten
+  //   external/recitation/results/<jobId>/<n>.json     hash of claim n's v1 result, written once (idempotency)
 
   const X = "external/recitation/";
   const jobIdOf = (submissionKey: string) => sha256(submissionKey).slice(0, 24);
@@ -423,8 +439,10 @@ export function createVerifier(deps: VerifierDeps) {
     const n = (await store.list(`${X}leases/${id}/`)).length;
     if (n === 0) return { n, live: false };
     if (await store.getText(`${X}released/${id}/${n}.json`)) return { n, live: false };
-    const lease = await readJson<{ claimedAt: string }>(`${X}leases/${id}/${n}.json`);
-    return { n, live: !!lease && now().getTime() - Date.parse(lease.claimedAt) < claimTimeoutMs };
+    const lease = await readJson<{ claimedAt: string; token?: string }>(`${X}leases/${id}/${n}.json`);
+    const beat = await readJson<{ at: string }>(`${X}heartbeats/${id}/${n}.json`);
+    const last = Math.max(lease ? Date.parse(lease.claimedAt) : 0, beat ? Date.parse(beat.at) : 0);
+    return { n, live: !!lease && now().getTime() - last < claimTimeoutMs, token: lease?.token, last };
   }
 
   async function jobContext(id: string) {
@@ -441,7 +459,7 @@ export function createVerifier(deps: VerifierDeps) {
   }
 
   /** The Hetzner worker asks for the next recitation to check: oldest first, one claim per try. */
-  async function claimRecitation(): Promise<{ id: string; tries: number; mode: "full"; clips: { stanza: string; url: string }[] } | null> {
+  async function claimRecitation(): Promise<{ id: string; tries: number; mode: "full"; clips: { stanza: string; url: string }[]; leaseToken: string } | null> {
     for (const qkey of await store.list(`${X}queue/`)) {
       const id = qkey.slice(qkey.lastIndexOf("-") + 1, -".json".length);
       const ctx = await jobContext(id).catch(() => null);
@@ -457,14 +475,16 @@ export function createVerifier(deps: VerifierDeps) {
         await store.delete?.(qkey);
         continue;
       }
-      if (!(await store.putIfAbsent(`${X}leases/${id}/${n + 1}.json`, JSON.stringify({ claimedAt: now().toISOString() })))) continue;
-      return { id, tries: n + 1, mode: "full", clips: [{ stanza: "*", url: await deps.clipUrl!(ctx.job.videoKey) }] };
+      const leaseToken = randomUUID();
+      if (!(await store.putIfAbsent(`${X}leases/${id}/${n + 1}.json`, JSON.stringify({ claimedAt: now().toISOString(), token: leaseToken })))) continue;
+      return { id, tries: n + 1, mode: "full", clips: [{ stanza: "*", url: await deps.clipUrl!(ctx.job.videoKey) }], leaseToken };
     }
     return null;
   }
 
   /** The worker's answer becomes the submission's verdict, in the same shape as an LLM verdict. */
-  async function finishRecitation(id: string, data: WorkerResultDto): Promise<{ status: string }> {
+  async function finishRecitation(id: string, data: WorkerResultDto,
+    v1?: { raw: string; model: string; permanent?: boolean }): Promise<{ status: string }> {
     const { job, p, stored } = await jobContext(id);
     const { n, live } = await leasesOf(id);
     if ((await store.getText(p.verdict)) || n === 0 || !live) throw new ApiError(409, "This job is not being checked any more.");
@@ -483,9 +503,10 @@ export function createVerifier(deps: VerifierDeps) {
 
     if (data.outcome === "retry") {
       await store.putIfAbsent(`${X}released/${id}/${n}.json`, JSON.stringify({ error: data.error ?? null, at: now().toISOString() }));
-      if (n < maxAttempts) return { status: "checking" };
-      await decide(p, stored, uncertain(`The recitation checker could not read the video after ${n} tries: ${(data.error ?? "").slice(0, 200)}`),
-        "none", JSON.stringify(data), [], job.promptSha256, job.optionSha256, job.seenBefore);
+      if (n < maxAttempts && !v1?.permanent) return { status: "checking" };
+      const why = v1?.permanent ? "could not check the video" : `could not read the video after ${n} tries`;
+      await decide(p, stored, uncertain(`The recitation checker ${why}: ${(data.error ?? "").slice(0, 200)}`),
+        v1?.model ?? "none", v1?.raw ?? JSON.stringify(data), [], job.promptSha256, job.optionSha256, job.seenBefore);
       await dropFromQueue(id);
       return { status: "UNCERTAIN" };
     }
@@ -523,10 +544,120 @@ export function createVerifier(deps: VerifierDeps) {
         .then((m) => describeMatches(m, owner))
         .catch((err) => { console.warn("[verifier] sound similarity failed:", (err as Error).message); return null; });
     }
-    const final = await decide(p, stored, verdict, "mms-fa-int8 recitation worker (Hetzner)", JSON.stringify(data), [],
+    const final = await decide(p, stored, verdict, v1?.model ?? "mms-fa-int8 recitation worker (Hetzner)", v1?.raw ?? JSON.stringify(data), [],
       job.promptSha256, job.optionSha256, job.seenBefore ?? soundNote);
     await dropFromQueue(id);
     return { status: final.result };
+  }
+
+  // ---------------------------------------------------------------- recital worker, contract v1
+  //
+  // The same queue as above, in the ML verifier contract's shapes: a claim returns a
+  // CheckRequest with a lease token, heartbeats keep the lease alive, and the result is a
+  // CheckResult posted once per claim (first write wins). Signatures are checked by the route.
+
+  function jobIdOfV1(jobId: string): string {
+    const m = /^([0-9a-f]{24}):(.+)$/.exec(jobId);
+    if (!m || m[2] !== RECITAL_STAGE) throw new ApiError(404, "No such job.");
+    return m[1]!;
+  }
+
+  /** POST /ml/v1/jobs/claim: the next recital as a CheckRequest, or null when there is none. */
+  async function claimJob(kinds: string[]) {
+    if (!kinds.includes("recitation")) return null;
+    const claimed = await claimRecitation();
+    if (!claimed) return null;
+    const { job, stored } = await jobContext(claimed.id);
+    const ev = await readJson<VerifierEvent>(eventKeys(job.template, job.version, job.eventId).published);
+    const option = ev?.options.find((o) => o.id === stored.envelope.meta.optionId);
+    const jobId = `${claimed.id}:${RECITAL_STAGE}`;
+    const ext = (job.videoKey.split(".").pop() ?? "").toLowerCase();
+    return {
+      jobId,
+      leaseToken: claimed.leaseToken,
+      leaseUntil: new Date(now().getTime() + claimTimeoutMs).toISOString(),
+      attempt: claimed.tries,
+      request: {
+        contractVersion: ML_CONTRACT_VERSION,
+        jobId,
+        kind: "recitation" as const,
+        model: RECITAL_MODEL,
+        deadline: new Date(Date.parse(job.queuedAt) + RECITAL_DEADLINE_MS).toISOString(),
+        // Uploads made before /v1/uploads carry no sha256 or size; the worker hashes what it downloads.
+        evidence: [{ role: "video" as const, url: claimed.clips[0]!.url, sha256: null, bytes: null,
+          mime: ext === "mov" ? "video/quicktime" : ext === "3gp" ? "video/3gpp" : "video/mp4" }],
+        task: {
+          templateId: job.template,
+          versionId: `${job.template}@${job.version}`,
+          option: option
+            ? { id: option.id, label: option.label, creatorNotes: option.description }
+            : { id: stored.envelope.meta.optionId, label: { en: stored.envelope.meta.optionId, hi: "" }, creatorNotes: "" },
+          recitation: { textId: "paani-baawni", textVersion: "1", stanzas: RECITATION_STANZAS.length },
+          locale: "hi" as const,
+        },
+        history: [],
+      },
+    };
+  }
+
+  /** POST /ml/v1/jobs/:jobId/heartbeat: extends the lease; 409 once it was lost. */
+  async function heartbeatJob(jobId: string, leaseToken: string) {
+    const id = jobIdOfV1(jobId);
+    const lease = await leasesOf(id);
+    if (!lease.live || lease.token !== leaseToken) throw new ApiError(409, "This lease has expired or belongs to another worker.");
+    await store.put(`${X}heartbeats/${id}/${lease.n}.json`, JSON.stringify({ at: now().toISOString() }));
+    return { jobId, leaseUntil: new Date(now().getTime() + claimTimeoutMs).toISOString() };
+  }
+
+  /** POST /ml/v1/jobs/:jobId/result: the worker's CheckResult becomes the verdict. */
+  async function finishJob(jobId: string, leaseToken: string, result: CheckResultDto) {
+    const id = jobIdOfV1(jobId);
+    if (result.jobId !== jobId) throw new ApiError(400, "result.jobId does not match the path.");
+    const raw = JSON.stringify(result);
+    const hash = sha256(raw);
+    const { n, token } = await leasesOf(id);
+    const resultKey = `${X}results/${id}/${n}.json`;
+    const prior = await readJson<{ sha256: string; status: "done" | "requeued" }>(resultKey);
+    if (prior) {
+      if (prior.sha256 === hash) return { jobId, status: prior.status, duplicate: true };
+      throw new ApiError(409, "A different result was already stored for this job.");
+    }
+    if (n === 0 || token !== leaseToken) throw new ApiError(409, "This lease has expired or belongs to another worker.");
+    const data = workerResultOf(result);
+    const model = `${result.model.id}@${result.model.version}`;
+    const { status } = await finishRecitation(id, data, { raw, model, permanent: result.status === "permanent_error" });
+    const state = status === "checking" ? "requeued" as const : "done" as const;
+    await store.putIfAbsent(resultKey, JSON.stringify({ sha256: hash, status: state, at: now().toISOString() }));
+    return { jobId, status: state, duplicate: false };
+  }
+
+  /** A v1 CheckResult in the shape finishRecitation decides on, with our own thresholds. */
+  function workerResultOf(r: CheckResultDto): WorkerResultDto {
+    if (r.status !== "completed") return { outcome: "retry", results: [], error: `${r.error!.code}: ${r.error!.message}`.slice(0, 1000) };
+    const m = r.result!.metrics;
+    if (m.kind !== "recitation") throw new ApiError(400, "A recital job needs recitation metrics.");
+    const rm = m as Extract<typeof m, { kind: "recitation" }>;
+    const flags = r.result!.flags ?? [];
+    if (flags.includes("NO_AUDIO_TRACK")) {
+      return { outcome: "failed", results: [], error: `NO_AUDIO: ${r.result!.reasons[0]!.text.en}`.slice(0, 1000) };
+    }
+    const outcomeOf = { heard: "pass", weak: "borderline", missed: "fail" } as const;
+    const results = rm.perStanza.map((s) => ({
+      stanza: s.stanzaId ?? String(s.index),
+      outcome: outcomeOf[s.status],
+      ...(s.logScore !== undefined ? { score: s.logScore } : {}),
+      ...(s.decoyMax !== undefined ? { decoyMax: s.decoyMax } : {}),
+      ...(s.startMs != null ? { seconds: Math.round(s.startMs / 100) / 10 } : {}),
+      detail: s.status === "heard" ? "Heard" : s.status === "weak" ? "Possibly heard, unclear" : "Not heard",
+    }));
+    const total = results.length || rm.stanzasTotal;
+    const coverage = total ? results.filter((x) => x.outcome === "pass").length / total : rm.coverage;
+    const outcome = coverage >= RECITAL_PASS_COVERAGE && rm.inOrder ? "passed" : coverage < RECITAL_FAIL_COVERAGE ? "failed" : "review";
+    return {
+      outcome, results, inOrder: rm.inOrder,
+      ...(rm.gaze ? { gaze: rm.gaze } : {}),
+      ...(rm.audioPrint ? { audioPrint: rm.audioPrint } : {}),
+    };
   }
 
   /**
@@ -604,6 +735,7 @@ export function createVerifier(deps: VerifierDeps) {
 
   return {
     saveEvent, publishEvent, getEvent, listEvents, options, submit, status, claimRecitation, finishRecitation,
+    claimJob, heartbeatJob, finishJob,
     /** Waits until queued checks finish (tests, and serverless hosts that must not return early). */
     idle: () => queue,
   };
