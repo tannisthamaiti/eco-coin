@@ -262,7 +262,7 @@ function v1Status(s: VerifierSubmissionStatus, metrics: Record<string, unknown> 
     result: {
       outcome: v.result,
       score: v.score,
-      reasons: v.reasons.slice(0, 5).map((text, i) => ({ code: i === 0 ? code : "CHECK_FAILED", text: { en: text, hi: "" } })),
+      reasons: v.reasons.slice(0, 5).map((text) => ({ code, text: { en: text, hi: "" } })),
       metrics: recital ? metrics : { kind: "image_assess", count: v.count ?? null, perImage: [] },
       flags: [],
       model: { id, version: version ?? "" },
