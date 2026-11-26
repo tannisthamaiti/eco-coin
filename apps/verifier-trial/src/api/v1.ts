@@ -17,7 +17,7 @@ import { TEMPLATE, body, query, send, setup, takeCheckSlot, type Req, type Res }
  * The phone and mini-app routes of the ML verifier contract v1 (apps/verifier-contract),
  * on the real verifier. vercel.json maps them here (?r= names the route):
  *
- *   POST /v1/uploads                                   r=create     -> 201 UploadPlan
+ *   POST /v1/uploads  (form fields)                    r=create     -> 201 UploadPlan
  *   POST /v1/uploads/:uploadId/complete                r=complete   -> UploadInfo (ready)
  *   GET  /v1/uploads/:uploadId                         r=get        -> UploadInfo, fresh URLs for missing parts
  *   POST /v1/verifier/:template/:version/submissions   r=submit     -> 202 Status
@@ -59,7 +59,7 @@ class Fail extends Error {
 const UploadCreateSchema = z.object({
   kind: z.enum(["photo", "video"]),
   mime: z.string().max(40),
-  bytes: z.number().int().positive(),
+  bytes: z.coerce.number().int().positive(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/, "sha256 must be 64 lowercase hex characters"),
 });
 
@@ -77,6 +77,30 @@ const SubmitSchema = z.object({
   }).strict(),
 });
 
+/**
+ * POST /v1/uploads takes form fields (multipart/form-data or urlencoded), as in contract v1
+ * (Tannistha, 2026-11-26). A JSON body is still read, so phones built before the change keep working.
+ */
+async function formFields(req: Req): Promise<Record<string, unknown>> {
+  const type = String(req.headers?.["content-type"] ?? "").toLowerCase();
+  if (!type.startsWith("multipart/form-data") && !type.startsWith("application/x-www-form-urlencoded")) return body(req);
+  let raw: Buffer;
+  if (Buffer.isBuffer(req.body)) raw = req.body;
+  else if (typeof req.body === "string") raw = Buffer.from(req.body);
+  else if (req.body && typeof req.body === "object") return req.body as Record<string, unknown>; // urlencoded, already parsed by Vercel
+  else {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    raw = Buffer.concat(chunks);
+  }
+  if (raw.length > 64 * 1024) throw new Fail(400, "Send only the form fields here; PUT the file to the URLs in the reply.");
+  const form = await new Request("http://x/", { method: "POST", headers: { "content-type": type }, body: new Uint8Array(raw) }).formData()
+    .catch(() => { throw new Fail(400, "The body is not valid form data."); });
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of form.entries()) if (typeof v === "string") out[k] = v.trim();
+  return out;
+}
+
 const ok = (res: Res, status: number, data: unknown) => send(res, status, { success: true, data });
 
 export default async function v1(req: Req, res: Res) {
@@ -85,7 +109,7 @@ export default async function v1(req: Req, res: Res) {
     const user = session?.u ?? DEMO_USER;
     const role = session?.role ?? "user";
     const r = query(req, "r");
-    if (r === "create" && req.method === "POST") return ok(res, 201, await createUpload(user, UploadCreateSchema.parse(await body(req))));
+    if (r === "create" && req.method === "POST") return ok(res, 201, await createUpload(user, UploadCreateSchema.parse(await formFields(req))));
     if (r === "complete" && req.method === "POST") return ok(res, 200, await completeUpload(user, query(req, "id"), await body(req)));
     if (r === "get" && req.method === "GET") return ok(res, 200, await uploadInfo(await recordOf(user, query(req, "id"))));
     if (r === "submit" && req.method === "POST") return await submit(req, res, user, role);
