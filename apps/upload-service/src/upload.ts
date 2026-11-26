@@ -42,10 +42,10 @@ export type Deps = {
 
 export type UploadRecord = {
   uploadId: string; owner: string; kind: "photo" | "video"; mime: string; bytes: number; sha256: string;
-  key: string; status: "ready"; createdAt: string;
+  key: string; status: "pending" | "ready"; createdAt: string;
 };
 
-async function getJson(d: Deps, key: string): Promise<any | null> {
+export async function getJson(d: Deps, key: string): Promise<any | null> {
   try {
     const out = await d.client.send(new GetObjectCommand({ Bucket: d.bucket, Key: key }));
     return JSON.parse((await out.Body?.transformToString("utf-8")) ?? "null");
@@ -55,11 +55,11 @@ async function getJson(d: Deps, key: string): Promise<any | null> {
   }
 }
 
-const putJson = (d: Deps, key: string, value: unknown) =>
+export const putJson = (d: Deps, key: string, value: unknown) =>
   d.client.send(new PutObjectCommand({ Bucket: d.bucket, Key: key, Body: JSON.stringify(value), ContentType: "application/json" }));
 
 /** Same hourly counter as the trial's, so the demo limit covers both routes. */
-async function takeDemoSlot(d: Deps, now: Date) {
+export async function takeDemoSlot(d: Deps, now: Date) {
   const key = `${d.prefix}ratelimit/demo-uploads/${now.toISOString().slice(0, 13)}.json`;
   const used = Number((await getJson(d, key))?.n) || 0;
   if (used >= d.demoUploadsPerHour) {

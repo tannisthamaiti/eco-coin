@@ -2,9 +2,13 @@ import fs from "fs";
 import http from "http";
 import os from "os";
 import { ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+import { complete, presign } from "./presign.js";
 import { Fail, handleUpload, uploadInfo, type Deps } from "./upload.js";
 
 /**
+ * Routes: POST /v1/uploads (the file itself), POST /v1/uploads/presign and
+ * POST /v1/uploads/{id}/complete (presigned PUT to R2, see presign.ts), GET /health.
+ *
  * pm2 app `ecocoin-uploads` on 127.0.0.1:3011, public at
  * https://upload.escache.org/ecocoin/uploads/v1/uploads (nginx strips /ecocoin/uploads).
  *
@@ -70,6 +74,17 @@ export const server = http.createServer(async (req, res) => {
       const rec = await handleUpload(req, deps);
       console.log(`[upload] ${rec.uploadId} ${rec.kind} ${rec.mime} ${rec.bytes} bytes`);
       return send(res, 201, { success: true, data: uploadInfo(rec) });
+    }
+    if (path === "/v1/uploads/presign" && req.method === "POST") {
+      if (!deps) throw new Fail(503, "R2 is not set up for uploads.");
+      return send(res, 201, { success: true, data: await presign(req, deps) });
+    }
+    const done = path.match(/^\/v1\/uploads\/([^/]+)\/complete$/);
+    if (done && req.method === "POST") {
+      if (!deps) throw new Fail(503, "R2 is not set up for uploads.");
+      const rec = await complete(done[1]!, deps);
+      console.log(`[upload] ${rec.uploadId} completed ${rec.kind} ${rec.bytes} bytes`);
+      return send(res, 200, { success: true, data: uploadInfo(rec) });
     }
     throw new Fail(404, "No such route.");
   } catch (err: any) {
