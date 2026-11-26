@@ -1,0 +1,31 @@
+# Presigned upload service as a Cloudflare Worker (Workers Paid).
+# Deploy:  cd apps/upload-worker && npx wrangler deploy
+# Secrets (once, never in this file):
+#   npx wrangler secret put R2_ACCOUNT_ID
+#   npx wrangler secret put R2_ACCESS_KEY_ID
+#   npx wrangler secret put R2_SECRET_ACCESS_KEY
+name = "ecocoin-uploads"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+routes = [{ pattern = "upload.barterwater.observer", custom_domain = true }]
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "barterwater-videos"
+
+# Per-IP limit on POSTs: 30 a minute.
+[[ratelimits]]
+name = "RL"
+namespace_id = "1001"
+simple = { limit = 30, period = 60 }
+
+[vars]
+BUCKET_NAME = "barterwater-videos"
+VERIFIER_PREFIX = "verifier/"
+DEMO_UPLOADS_PER_HOUR = "30"
+ALLOWED_ORIGINS = "https://eco-coin-contract.vercel.app,https://eco-coin-verifier-trial.vercel.app"
+
+[observability]
+enabled = true
