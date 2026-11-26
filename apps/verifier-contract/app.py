@@ -18,7 +18,7 @@ Paths:   /v1/...      phone and mini-app routes (no login)
 Replies are wrapped as {"success": true, "data": ...}. Every error, including
 validation errors, is {"statusCode", "success": false, "message"}.
 
-Uploads: the phone asks for an upload, PUTs the bytes, then completes it.
+Uploads: the phone POSTs the file as multipart/form-data (one field, file) and gets an upload id.
 Submissions carry upload ids, never URLs. The server chooses the storage key
 (no user id in it) and hands ML fresh signed links.
 
@@ -28,13 +28,12 @@ Requests more than 300 s off are rejected. When ML_WORKER_SECRETS is set
 """
 import hashlib
 import hmac
-import math
 import os
 import re
 import time
 from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
 
-from fastapi import Depends, FastAPI, Form, Header, HTTPException, Path, Request, Response
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Path, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -51,10 +50,8 @@ UPLOAD_ID = r"^up_[A-Za-z0-9]{8,40}$"
 JOB_ID = r"^[A-Za-z0-9_-]{1,64}:[a-z0-9_.-]{1,64}$"
 SHA256 = r"^[0-9a-f]{64}$"
 NOW = "2026-11-24T10:00:00Z"
-IN_1H = "2026-11-24T11:00:00Z"
 
 MB = 1024 * 1024
-PART_SIZE = 10 * MB
 PHOTO_MIME = ("image/jpeg", "image/png", "image/webp")
 VIDEO_MIME = ("video/mp4", "video/quicktime", "video/3gpp")
 LIMITS = {"photo": 5 * MB, "video": 200 * MB}
@@ -167,51 +164,6 @@ class Event(BaseModel):
 
 # ----------------------------------------------------------------- uploads
 
-class UploadCreate(BaseModel):
-    kind: Literal["photo", "video"] = Field(description="photo: one image. video: a frames video or a recital")
-    mime: str = Field(examples=["image/jpeg"],
-                      description="photo: image/jpeg, image/png or image/webp (convert HEIC on the phone). "
-                                  "video: video/mp4 (preferred), video/quicktime or video/3gpp")
-    bytes: int = Field(gt=0, examples=[612345], description="photo ≤ 5 MB, video ≤ 200 MB")
-    sha256: str = Field(pattern=SHA256, examples=["9f2c" + "0" * 60],
-                        description="Hash the phone computed. The server recomputes it; a mismatch rejects the upload")
-
-
-class SinglePut(BaseModel):
-    url: str = Field(description="PUT the whole file here. Valid 1 h")
-    method: Literal["PUT"] = "PUT"
-    headers: dict[str, str] = Field(description="Send exactly these headers; Content-Type and Content-Length are signed")
-
-
-class PartUrl(BaseModel):
-    partNumber: int = Field(ge=1)
-    url: str = Field(description="PUT this 10 MB slice here and keep the ETag reply header. Valid 1 h")
-
-
-class Multipart(BaseModel):
-    partSize: int = PART_SIZE
-    partCount: int
-    parts: list[PartUrl]
-
-
-class UploadPlan(BaseModel):
-    uploadId: str = Field(pattern=UPLOAD_ID, examples=["up_7f3c9a1b2c"])
-    kind: Literal["photo", "video"]
-    status: Literal["pending"] = "pending"
-    expiresAt: str = Field(description="When these URLs stop working. Ask GET /v1/uploads/{uploadId} for fresh ones")
-    put: Optional[SinglePut] = Field(None, description="Photo: one PUT")
-    multipart: Optional[Multipart] = Field(None, description="Video: 10 MB parts, up to 3 at a time")
-
-
-class PartDone(BaseModel):
-    partNumber: int = Field(ge=1)
-    etag: str = Field(min_length=1)
-
-
-class UploadComplete(BaseModel):
-    parts: list[PartDone] = Field([], description="Video: every part with its ETag. Photo: leave empty")
-
-
 class Probe(BaseModel):
     width: Optional[int] = None
     height: Optional[int] = None
@@ -222,24 +174,16 @@ class Probe(BaseModel):
 class UploadInfo(BaseModel):
     uploadId: str = Field(pattern=UPLOAD_ID)
     kind: Literal["photo", "video"]
-    status: Literal["pending", "uploaded", "ready", "rejected"] = Field(
-        description="pending = bytes not all in; uploaded = being checked (type, hash, probe); "
-                    "ready = can be used in a submission; rejected = see rejectReason")
+    status: Literal["ready", "rejected"] = Field(
+        description="ready = can be used in a submission; rejected = see rejectReason")
     mime: str
     bytes: int
     sha256: str
     probe: Optional[Probe] = None
     rejectReason: Optional[Literal["SHA256_MISMATCH", "SIZE_MISMATCH", "TYPE_MISMATCH", "MEDIA_UNREADABLE"]] = None
-    missingParts: list[PartUrl] = Field([], description="Video still pending: fresh URLs for the parts not yet received, to resume")
-    expiresAt: Optional[str] = None
 
 
-def check_upload_rules(body: UploadCreate):
-    allowed = PHOTO_MIME if body.kind == "photo" else VIDEO_MIME
-    if body.mime not in allowed:
-        fail(400, f"{body.kind} must be one of {', '.join(allowed)}")
-    if body.bytes > LIMITS[body.kind]:
-        fail(400, f"{body.kind} is over {LIMITS[body.kind] // MB} MB")
+KIND_OF = {**{m: "photo" for m in PHOTO_MIME}, **{m: "video" for m in VIDEO_MIME}}
 
 
 # ----------------------------------------------------------------- results (one envelope for every kind)
@@ -614,51 +558,37 @@ def options(template: str, version: str, eventId: str = Path(pattern=ID)):
 
 # Uploads (replace /upload/signature and /upload/video/start|complete|abort)
 
-@app.post("/v1/uploads", tags=["Uploads"], status_code=201, response_model=Ok[UploadPlan],
-          summary="Start an upload: one PUT for a photo, 10 MB parts for a video",
-          description="Send kind, mime, bytes and sha256 as form fields (multipart/form-data). "
-                      "The file itself is not sent here: PUT it to the URLs in the reply. "
-                      "Limits: photo jpeg/png/webp ≤ 5 MB; video ≤ 200 MB. The server picks the storage key "
-                      "(incoming/<uploadId>, then evidence/sha256/...); it never contains a user id. "
-                      "Unfinished uploads are cleaned up after a day, so there is no abort route.",
+@app.post("/v1/uploads", tags=["Uploads"], status_code=201, response_model=Ok[UploadInfo],
+          summary="Upload a photo or video: one form field, file",
+          description="multipart/form-data with a single field, file. Nothing else is sent: the server takes the "
+                      "type from the file's Content-Type, counts the bytes and computes the sha256 itself. "
+                      "photo: image/jpeg, image/png or image/webp ≤ 5 MB (convert HEIC on the phone). "
+                      "video: video/mp4 (preferred), video/quicktime or video/3gpp ≤ 200 MB. "
+                      "Returns the upload id to put in a submission. The server picks the storage key "
+                      "(evidence/sha256/...); it never contains a user id.",
           responses=errors(400, 422))
-def create_upload(body: Annotated[UploadCreate, Form(media_type="multipart/form-data")]):
-    check_upload_rules(body)
-    upload_id = "up_7f3c9a1b2c"
-    if body.kind == "photo":
-        return Ok(data=UploadPlan(uploadId=upload_id, kind="photo", expiresAt=IN_1H, put=SinglePut(
-            url=f"https://r2.example/incoming/{upload_id}?X-Amz-Signature=...",
-            headers={"Content-Type": body.mime, "Content-Length": str(body.bytes)})))
-    n = math.ceil(body.bytes / PART_SIZE)
-    return Ok(data=UploadPlan(uploadId=upload_id, kind="video", expiresAt=IN_1H, multipart=Multipart(
-        partCount=n, parts=[PartUrl(partNumber=i, url=f"https://r2.example/incoming/{upload_id}?partNumber={i}&X-Amz-Signature=...")
-                            for i in range(1, n + 1)])))
-
-
-@app.post("/v1/uploads/{uploadId}/complete", tags=["Uploads"], response_model=Ok[UploadInfo],
-          summary="Finish the upload after all bytes are PUT",
-          description="Returns status uploaded. The server then checks the file type, size and sha256 and moves it to "
-                      "ready (or rejected). 400 if a video part is missing; 409 if the upload is already rejected.",
-          responses=errors(400, 404, 409, 422))
-def complete_upload(body: UploadComplete, uploadId: str = Path(pattern=UPLOAD_ID)):
-    numbers = sorted(p.partNumber for p in body.parts)
-    if numbers and numbers != list(range(1, len(numbers) + 1)):
-        fail(400, "parts must be numbered 1..n with none missing")
-    kind = "video" if body.parts else "photo"
-    return Ok(data=UploadInfo(uploadId=uploadId, kind=kind, status="uploaded",
-                              mime="video/mp4" if body.parts else "image/jpeg",
-                              bytes=len(body.parts) * PART_SIZE if body.parts else 612345, sha256=sha(uploadId)))
+async def create_upload(file: Annotated[UploadFile, File(description="The photo or video")]):
+    mime = (file.content_type or "").split(";")[0].strip().lower()
+    kind = KIND_OF.get(mime)
+    if not kind:
+        fail(400, f"file must be one of {', '.join(PHOTO_MIME + VIDEO_MIME)}")
+    digest, size = hashlib.sha256(), 0
+    while chunk := await file.read(1024 * 1024):
+        size += len(chunk)
+        if size > LIMITS[kind]:
+            fail(400, f"{kind} is over {LIMITS[kind] // MB} MB")
+        digest.update(chunk)
+    if size == 0:
+        fail(400, "file is empty")
+    return Ok(data=UploadInfo(uploadId="up_7f3c9a1b2c", kind=kind, status="ready", mime=mime, bytes=size,
+                              sha256=digest.hexdigest()))
 
 
 @app.get("/v1/uploads/{uploadId}", tags=["Uploads"], response_model=Ok[UploadInfo],
-         summary="Upload status, and fresh part URLs to resume a video",
-         description="Use it after an app restart: missingParts lists only the parts the server has not received.",
-         responses=errors(404))
+         summary="Upload status", responses=errors(404))
 def get_upload(uploadId: str = Path(pattern=UPLOAD_ID)):
-    return Ok(data=UploadInfo(uploadId=uploadId, kind="video", status="pending", mime="video/mp4", bytes=95 * MB,
-                              sha256=sha(uploadId), expiresAt=IN_1H, missingParts=[
-                                  PartUrl(partNumber=i, url=f"https://r2.example/incoming/{uploadId}?partNumber={i}&X-Amz-Signature=...")
-                                  for i in (7, 8, 10)]))
+    return Ok(data=UploadInfo(uploadId=uploadId, kind="video", status="ready", mime="video/mp4", bytes=95 * MB,
+                              sha256=sha(uploadId), probe=Probe(width=1280, height=720, durationMs=312000, codec="h264")))
 
 
 # Submit and check

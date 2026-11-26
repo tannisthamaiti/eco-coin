@@ -17,9 +17,9 @@ bash deploy.sh               # Vercel (FastAPI zero-config)
 | Before | v1 |
 |---|---|
 | `/api/v1/verifier/...` | `/v1/verifier/...` (worker routes under `/ml/v1/`) |
-| `GET /upload/signature` returns `publicUrl`, key has the user id | `POST /v1/uploads` takes `kind`, `mime`, `bytes` and `sha256` as form fields (`multipart/form-data`, not JSON) and returns an `uploadId` and one signed PUT; the server picks the key (`incoming/<uploadId>`, then `evidence/sha256/...`) |
-| `POST /upload/video/start`, `complete`, `abort` | `POST /v1/uploads` (10 MB part URLs), `POST /v1/uploads/{id}/complete`, `GET /v1/uploads/{id}` for fresh URLs of missing parts. No abort route: unfinished uploads expire after a day |
-| Photo `ext` could be jpg, png, webp or heic; video up to 200 MB | Photos `image/jpeg`, `image/png`, `image/webp` up to 5 MB (no SVG, GIF, BMP, TIFF, HEIC); video up to 200 MB. The phone sends the sha256, the server rechecks it |
+| `GET /upload/signature` returns `publicUrl`, key has the user id | `POST /v1/uploads` takes `multipart/form-data` with one field, `file`. The server reads the type, size and sha256 from the file itself and returns a ready `uploadId`; it picks the key (`evidence/sha256/...`) |
+| `POST /upload/video/start`, `complete`, `abort` | Gone: the video is one `POST /v1/uploads` too. `GET /v1/uploads/{id}` gives the status |
+| Photo `ext` could be jpg, png, webp or heic; video up to 200 MB | Photos `image/jpeg`, `image/png`, `image/webp` up to 5 MB (no SVG, GIF, BMP, TIFF, HEIC); video up to 200 MB. The server computes the sha256 |
 | Submission `photoUrls`, `videoUrl`, `media` | `photoUploadIds` (1 to 3) or `videoUploadId`. URL fields are rejected. Still 202, and idempotent on `participationId` + `seqNum` |
 | Verdict `{result, score, reasons[str], count, findings, model: str}` | Result envelope `{outcome, score, reasons[{code, text{en, hi}}], metrics, flags, model{id, version}, rawOutputSha256, checkedAt}`. `metrics.kind` is `image_assess`, `video_assess` or `recitation`; a recital has 29 `perStanza` entries (heard, weak, missed) |
 | No request shape for ML | `CheckRequest`: `jobId`, pinned `model{id, version}`, `deadline`, `evidence[]` with signed links and hashes, `task` (option, creator notes, expectations, recital text id) as data only, last 3 approved rounds as `history`. No user id, name or GPS |
@@ -39,3 +39,7 @@ bash deploy.sh               # Vercel (FastAPI zero-config)
 ## Test a real video (/live)
 
 `/live` runs the v1 flow for real against the live verifier trial, with no login (the verifier runs it as its shared "demo" user with hourly limits): pick an event and its Paani (recitation) option, choose an mp4, and the page calls `POST /v1/uploads`, PUTs the 10 MB parts straight to R2, calls `/complete`, submits with the upload id and polls the status until the Hetzner worker's result arrives, with the 29-stanza strip. Requests to `/trial/*` are forwarded to the trial (vercel.json at the edge, with a FastAPI fallback in `app.py`). The R2 bucket needs a CORS rule allowing `PUT` from this site's address and exposing `ETag`.
+
+## Upload size on Vercel
+
+Vercel functions take request bodies up to 4.5 MB, so on eco-coin-contract.vercel.app "Try it out" on `POST /v1/uploads` works only for files under that. Locally (`uvicorn`) the full limits apply. The /live page still uses the verifier trial's older upload flow (fields, then signed PUTs to R2) until the trial's upload route moves to a host without that cap.

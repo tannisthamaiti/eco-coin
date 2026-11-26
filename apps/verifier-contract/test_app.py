@@ -22,11 +22,6 @@ def signed(body: dict, secret: str = "s1", t: int | None = None) -> tuple[bytes,
     return raw, {"X-Tapatap-Signature": f"t={t},v1={sig}", "Content-Type": "application/json"}
 
 
-def form(fields: dict) -> dict:
-    """multipart/form-data fields, as the phone sends them to POST /v1/uploads."""
-    return {k: (None, str(v)) for k, v in fields.items()}
-
-
 def assert_error(r, code):
     assert r.status_code == code, r.text
     body = r.json()
@@ -58,50 +53,54 @@ def test_errors_are_declared():
 
 # uploads
 
-def test_photo_upload_is_one_signed_put():
-    r = c.post("/v1/uploads", headers=AUTH, files=form({"kind": "photo", "mime": "image/jpeg", "bytes": 612345, "sha256": H}))
-    assert r.status_code == 201
+def upload(name: str, mime: str, data: bytes, **kw):
+    return c.post("/v1/uploads", files={"file": (name, data, mime)}, **kw)
+
+
+def test_photo_upload_is_just_the_file():
+    data = b"\xff\xd8" + b"x" * 1000
+    r = upload("tree.jpg", "image/jpeg", data, headers=AUTH)
+    assert r.status_code == 201, r.text
     d = r.json()["data"]
-    assert d["put"]["headers"] == {"Content-Type": "image/jpeg", "Content-Length": "612345"}
-    assert d["multipart"] is None and "user" not in d["put"]["url"]
+    assert d["kind"] == "photo" and d["status"] == "ready" and d["mime"] == "image/jpeg"
+    assert d["bytes"] == len(data) and d["sha256"] == hashlib.sha256(data).hexdigest()
 
 
-def test_video_upload_is_10mb_parts():
-    r = c.post("/v1/uploads", headers=AUTH, files=form({"kind": "video", "mime": "video/mp4", "bytes": 95 * MB, "sha256": H}))
-    d = r.json()["data"]["multipart"]
-    assert d["partCount"] == 10 and len(d["parts"]) == 10
+def test_video_upload_is_just_the_file():
+    d = upload("paani.mp4", "video/mp4", b"v" * (6 * MB)).json()["data"]
+    assert d["kind"] == "video" and d["bytes"] == 6 * MB
 
 
-@pytest.mark.parametrize("body", [
-    {"kind": "photo", "mime": "image/svg+xml", "bytes": 100, "sha256": H},
-    {"kind": "photo", "mime": "image/heic", "bytes": 100, "sha256": H},
-    {"kind": "photo", "mime": "image/jpeg", "bytes": 5 * MB + 1, "sha256": H},
-    {"kind": "video", "mime": "video/mp4", "bytes": 200 * MB + 1, "sha256": H},
-])
-def test_upload_limits(body):
-    assert_error(c.post("/v1/uploads", headers=AUTH, files=form(body)), 400)
-
-
-def test_upload_takes_form_data_not_json():
-    op = app.openapi()["paths"]["/v1/uploads"]["post"]["requestBody"]["content"]
-    assert list(op) == ["multipart/form-data"]
+def test_upload_form_has_only_a_file_field():
+    schema = app.openapi()["paths"]["/v1/uploads"]["post"]["requestBody"]["content"]
+    assert list(schema) == ["multipart/form-data"]
+    ref = schema["multipart/form-data"]["schema"]["$ref"].split("/")[-1]
+    assert list(app.openapi()["components"]["schemas"][ref]["properties"]) == ["file"]
     assert c.post("/v1/uploads", json={"kind": "photo", "mime": "image/jpeg", "bytes": 1, "sha256": H}).status_code == 422
 
 
+@pytest.mark.parametrize("name,mime,size", [
+    ("a.svg", "image/svg+xml", 100),
+    ("a.heic", "image/heic", 100),
+    ("a.jpg", "image/jpeg", 5 * MB + 1),
+    ("a.jpg", "image/jpeg", 0),
+])
+def test_upload_limits(name, mime, size):
+    assert_error(upload(name, mime, b"x" * size, headers=AUTH), 400)
+
+
 def test_no_login_needed_on_v1():
-    assert c.post("/v1/uploads", files=form({"kind": "photo", "mime": "image/jpeg", "bytes": 1, "sha256": H})).status_code == 201
+    assert upload("a.png", "image/png", b"x").status_code == 201
     for path, ops in app.openapi()["paths"].items():
         if path.startswith("/v1/verifier") or path.startswith("/v1/uploads"):
             for op in ops.values():
                 assert "401" not in op["responses"], path
 
 
-def test_complete_and_resume():
-    r = c.post(f"/v1/uploads/{UP}/complete", headers=AUTH, json={"parts": [{"partNumber": 1, "etag": "e1"}, {"partNumber": 2, "etag": "e2"}]})
-    assert r.json()["data"]["status"] == "uploaded"
-    assert_error(c.post(f"/v1/uploads/{UP}/complete", headers=AUTH, json={"parts": [{"partNumber": 2, "etag": "e2"}]}), 400)
-    d = c.get(f"/v1/uploads/{UP}", headers=AUTH).json()["data"]
-    assert d["status"] == "pending" and [p["partNumber"] for p in d["missingParts"]] == [7, 8, 10]
+def test_upload_status():
+    d = c.get(f"/v1/uploads/{UP}").json()["data"]
+    assert d["status"] == "ready" and "missingParts" not in d
+    assert c.post(f"/v1/uploads/{UP}/complete", json={"parts": []}).status_code in (404, 405)
 
 
 # submissions
