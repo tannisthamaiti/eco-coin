@@ -38,8 +38,8 @@ bash deploy.sh               # Vercel (FastAPI zero-config)
 
 ## Test a real video (/live)
 
-`/live` runs the v1 flow for real against the live verifier trial, with no login (the verifier runs it as its shared "demo" user with hourly limits): pick an event and its Paani (recitation) option, choose an mp4, and the page calls `POST /v1/uploads`, PUTs the 10 MB parts straight to R2, calls `/complete`, submits with the upload id and polls the status until the Hetzner worker's result arrives, with the 29-stanza strip. Requests to `/trial/*` are forwarded to the trial (vercel.json at the edge, with a FastAPI fallback in `app.py`). The R2 bucket needs a CORS rule allowing `PUT` from this site's address and exposing `ETag`.
+`/live` runs the v1 flow for real against the live verifier trial, with no login (the verifier runs it as its shared "demo" user with hourly limits): pick an event and its Paani (recitation) option, choose an mp4, and the page sends the file to `POST /v1/uploads` on the Hetzner upload service (https://upload.escache.org/ecocoin/uploads/v1/uploads), submits with the upload id and polls the status until the Hetzner worker's result arrives, with the 29-stanza strip. Requests to `/trial/*` are forwarded to the trial (vercel.json at the edge, with a FastAPI fallback in `app.py`).
 
-## Upload size on Vercel
+## Upload size
 
-Vercel functions take request bodies up to 4.5 MB, so on eco-coin-contract.vercel.app "Try it out" on `POST /v1/uploads` works only for files under that. Locally (`uvicorn`) the full limits apply. The /live page still uses the verifier trial's older upload flow (fields, then signed PUTs to R2) until the trial's upload route moves to a host without that cap.
+Vercel functions take request bodies up to 4.5 MB, so the real `POST /v1/uploads` runs on Hetzner: https://upload.escache.org/ecocoin/uploads/v1/uploads (pm2 `ecocoin-uploads`, source `apps/upload-service` on branch `recital-worker-v1`). It streams the file to R2 and writes the same upload record the verifier trial reads at submit time. On eco-coin-contract.vercel.app, "Try it out" on this route works only for files under 4.5 MB; locally (`uvicorn`) the full limits apply.

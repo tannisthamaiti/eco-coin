@@ -18,7 +18,8 @@ Paths:   /v1/...      phone and mini-app routes (no login)
 Replies are wrapped as {"success": true, "data": ...}. Every error, including
 validation errors, is {"statusCode", "success": false, "message"}.
 
-Uploads: the phone POSTs the file as multipart/form-data (one field, file) and gets an upload id.
+Uploads: the phone POSTs the file as multipart/form-data (one field, file) to
+https://upload.escache.org/ecocoin/uploads/v1/uploads and gets an upload id.
 Submissions carry upload ids, never URLs. The server chooses the storage key
 (no user id in it) and hands ML fresh signed links.
 
@@ -560,7 +561,9 @@ def options(template: str, version: str, eventId: str = Path(pattern=ID)):
 
 @app.post("/v1/uploads", tags=["Uploads"], status_code=201, response_model=Ok[UploadInfo],
           summary="Upload a photo or video: one form field, file",
-          description="multipart/form-data with a single field, file. Nothing else is sent: the server takes the "
+          description="Live at https://upload.escache.org/ecocoin/uploads/v1/uploads (Hetzner, so files up to 200 MB fit; "
+                      "Vercel would cap the body at 4.5 MB). "
+                      "multipart/form-data with a single field, file. Nothing else is sent: the server takes the "
                       "type from the file's Content-Type, counts the bytes and computes the sha256 itself. "
                       "photo: image/jpeg, image/png or image/webp ≤ 5 MB (convert HEIC on the phone). "
                       "video: video/mp4 (preferred), video/quicktime or video/3gpp ≤ 200 MB. "

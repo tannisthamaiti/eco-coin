@@ -28,7 +28,7 @@ button{background:var(--accent);color:#fff;border:0;cursor:pointer;margin-top:12
 a{color:var(--accent)}
 </style></head><body><main>
 <h1>Test a real video</h1>
-<p class="sub">Runs contract v1 for real: <code>POST /v1/uploads</code>, parts to R2, <code>/complete</code>, <code>POST /v1/verifier/…/submissions</code>, then the result. A Paani recital is checked by the Hetzner worker and can take a few minutes. <a href="/docs">Contract docs</a></p>
+<p class="sub">Runs contract v1 for real: <code>POST /v1/uploads</code> (the file, to the Hetzner upload service), <code>POST /v1/verifier/…/submissions</code>, then the result. A Paani recital is checked by the Hetzner worker and can take a few minutes. <a href="/docs">Contract docs</a></p>
 
 <section><h2>1 · Event and option</h2>
 <div class="row"><div><label>Version</label><select id="version"><option>v2</option><option>v1</option></select></div>
@@ -72,39 +72,33 @@ function fillOptions() {
 }
 $("version").onchange = loadEvents; $("event").onchange = fillOptions;
 
-async function sha256Hex(file) {
-  const buf = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+const UPLOAD_URL = "https://upload.escache.org/ecocoin/uploads/v1/uploads";
+
+/** POST /v1/uploads: one form field, file. XHR so the bar can show upload progress. */
+function uploadFile(file) {
+  return new Promise((resolve, reject) => {
+    const form = new FormData(); form.append("file", file);
+    const x = new XMLHttpRequest();
+    x.open("POST", UPLOAD_URL);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) $("prog").style.width = (100 * e.loaded / e.total) + "%"; };
+    x.onload = () => {
+      let j = null; try { j = JSON.parse(x.responseText); } catch {}
+      if (x.status === 201 && j && j.success) resolve(j.data);
+      else reject(new Error(`POST /v1/uploads: ${x.status} ${(j && j.message) || x.responseText.slice(0, 200)}`));
+    };
+    x.onerror = () => reject(new Error("POST /v1/uploads: network error"));
+    x.send(form);
+  });
 }
 
 $("go").onclick = async () => {
   const file = $("file").files[0]; if (!file) return alert("Choose a video first.");
   $("go").disabled = true; $("log").textContent = ""; $("resultBox").hidden = true;
   try {
-    log(`Hashing ${file.name} (${(file.size / 1048576).toFixed(1)} MB)…`);
-    const sha256 = await sha256Hex(file);
-    const fields = new FormData();
-    fields.append("kind", "video"); fields.append("mime", file.type || "video/mp4");
-    fields.append("bytes", String(file.size)); fields.append("sha256", sha256);
-    const plan = await api("POST", "/v1/uploads", fields);
-    log(`POST /v1/uploads → ${plan.uploadId}, ${plan.multipart.partCount} parts of 10 MB`);
-    const size = plan.multipart.partSize, parts = plan.multipart.parts, done = [];
-    let next = 0;
-    async function lane() {
-      while (next < parts.length) {
-        const p = parts[next++];
-        const blob = file.slice((p.partNumber - 1) * size, p.partNumber * size);
-        const r = await fetch(p.url, { method: "PUT", body: blob });
-        const etag = r.headers.get("ETag");
-        if (!r.ok || !etag) throw new Error(`Part ${p.partNumber}: ${r.status}${etag ? "" : " (no ETag: the R2 CORS rule must expose ETag for this site)"}`);
-        done.push({ partNumber: p.partNumber, etag });
-        $("prog").style.width = (100 * done.length / parts.length) + "%";
-      }
-    }
-    await Promise.all([lane(), lane(), lane()]);
-    log(`Uploaded ${done.length} parts straight to R2`);
-    const info = await api("POST", `/v1/uploads/${plan.uploadId}/complete`, { parts: done });
-    log(`POST /v1/uploads/${plan.uploadId}/complete → ${info.status}`);
+    log(`Uploading ${file.name} (${(file.size / 1048576).toFixed(1)} MB)…`);
+    const plan = await uploadFile(file);
+    log(`POST /v1/uploads → ${plan.uploadId} ${plan.status}, ${plan.bytes} bytes, sha256 ${plan.sha256.slice(0, 12)}…`);
     const meta = { eventId: $("event").value, activityVersion: $("version").value, participationId: $("pid").value.trim(),
                    seqNum: Number($("seq").value), optionId: $("option").value };
     const sub = await api("POST", `/v1/verifier/tree_plantation/${meta.activityVersion}/submissions`, { meta, data: { videoUploadId: plan.uploadId } });

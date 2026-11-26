@@ -209,7 +209,7 @@ def test_sync_check_route():
 def test_live_page():
     r = c.get("/live")
     assert r.status_code == 200 and "Test a real video" in r.text and "/trial/v1/uploads" not in r.text
-    assert '"/v1/uploads"' in r.text and "/trial" in r.text and "/v1/live/events" in r.text
+    assert "upload.escache.org/ecocoin/uploads/v1/uploads" in r.text and "/trial" in r.text and "/v1/live/events" in r.text
     assert "password" not in r.text
     assert "/live" not in app.openapi()["paths"]
 
