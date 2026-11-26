@@ -22,6 +22,11 @@ def signed(body: dict, secret: str = "s1", t: int | None = None) -> tuple[bytes,
     return raw, {"X-Tapatap-Signature": f"t={t},v1={sig}", "Content-Type": "application/json"}
 
 
+def form(fields: dict) -> dict:
+    """multipart/form-data fields, as the phone sends them to POST /v1/uploads."""
+    return {k: (None, str(v)) for k, v in fields.items()}
+
+
 def assert_error(r, code):
     assert r.status_code == code, r.text
     body = r.json()
@@ -54,7 +59,7 @@ def test_errors_are_declared():
 # uploads
 
 def test_photo_upload_is_one_signed_put():
-    r = c.post("/v1/uploads", headers=AUTH, json={"kind": "photo", "mime": "image/jpeg", "bytes": 612345, "sha256": H})
+    r = c.post("/v1/uploads", headers=AUTH, files=form({"kind": "photo", "mime": "image/jpeg", "bytes": 612345, "sha256": H}))
     assert r.status_code == 201
     d = r.json()["data"]
     assert d["put"]["headers"] == {"Content-Type": "image/jpeg", "Content-Length": "612345"}
@@ -62,7 +67,7 @@ def test_photo_upload_is_one_signed_put():
 
 
 def test_video_upload_is_10mb_parts():
-    r = c.post("/v1/uploads", headers=AUTH, json={"kind": "video", "mime": "video/mp4", "bytes": 95 * MB, "sha256": H})
+    r = c.post("/v1/uploads", headers=AUTH, files=form({"kind": "video", "mime": "video/mp4", "bytes": 95 * MB, "sha256": H}))
     d = r.json()["data"]["multipart"]
     assert d["partCount"] == 10 and len(d["parts"]) == 10
 
@@ -74,11 +79,17 @@ def test_video_upload_is_10mb_parts():
     {"kind": "video", "mime": "video/mp4", "bytes": 200 * MB + 1, "sha256": H},
 ])
 def test_upload_limits(body):
-    assert_error(c.post("/v1/uploads", headers=AUTH, json=body), 400)
+    assert_error(c.post("/v1/uploads", headers=AUTH, files=form(body)), 400)
+
+
+def test_upload_takes_form_data_not_json():
+    op = app.openapi()["paths"]["/v1/uploads"]["post"]["requestBody"]["content"]
+    assert list(op) == ["multipart/form-data"]
+    assert c.post("/v1/uploads", json={"kind": "photo", "mime": "image/jpeg", "bytes": 1, "sha256": H}).status_code == 422
 
 
 def test_no_login_needed_on_v1():
-    assert c.post("/v1/uploads", json={"kind": "photo", "mime": "image/jpeg", "bytes": 1, "sha256": H}).status_code == 201
+    assert c.post("/v1/uploads", files=form({"kind": "photo", "mime": "image/jpeg", "bytes": 1, "sha256": H})).status_code == 201
     for path, ops in app.openapi()["paths"].items():
         if path.startswith("/v1/verifier") or path.startswith("/v1/uploads"):
             for op in ops.values():

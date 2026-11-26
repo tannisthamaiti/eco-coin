@@ -261,11 +261,11 @@
           "Uploads"
         ],
         "summary": "Start an upload: one PUT for a photo, 10 MB parts for a video",
-        "description": "Limits: photo jpeg/png/webp ≤ 5 MB; video ≤ 200 MB. The server picks the storage key (incoming/<uploadId>, then evidence/sha256/...); it never contains a user id. Unfinished uploads are cleaned up after a day, so there is no abort route.",
+        "description": "Send kind, mime, bytes and sha256 as form fields (multipart/form-data). The file itself is not sent here: PUT it to the URLs in the reply. Limits: photo jpeg/png/webp ≤ 5 MB; video ≤ 200 MB. The server picks the storage key (incoming/<uploadId>, then evidence/sha256/...); it never contains a user id. Unfinished uploads are cleaned up after a day, so there is no abort route.",
         "operationId": "create_upload_v1_uploads_post",
         "requestBody": {
           "content": {
-            "application/json": {
+            "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/UploadCreate"
               }

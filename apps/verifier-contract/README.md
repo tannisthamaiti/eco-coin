@@ -5,7 +5,7 @@ A FastAPI contract for the photo, video and recital checks, aligned with the ML 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
 uvicorn app:app --reload     # Swagger at http://127.0.0.1:8000/docs
-pytest                       # 27 contract tests
+pytest                       # 28 contract tests
 bash deploy.sh               # Vercel (FastAPI zero-config)
 ```
 
@@ -17,7 +17,7 @@ bash deploy.sh               # Vercel (FastAPI zero-config)
 | Before | v1 |
 |---|---|
 | `/api/v1/verifier/...` | `/v1/verifier/...` (worker routes under `/ml/v1/`) |
-| `GET /upload/signature` returns `publicUrl`, key has the user id | `POST /v1/uploads` returns an `uploadId` and one signed PUT; the server picks the key (`incoming/<uploadId>`, then `evidence/sha256/...`) |
+| `GET /upload/signature` returns `publicUrl`, key has the user id | `POST /v1/uploads` takes `kind`, `mime`, `bytes` and `sha256` as form fields (`multipart/form-data`, not JSON) and returns an `uploadId` and one signed PUT; the server picks the key (`incoming/<uploadId>`, then `evidence/sha256/...`) |
 | `POST /upload/video/start`, `complete`, `abort` | `POST /v1/uploads` (10 MB part URLs), `POST /v1/uploads/{id}/complete`, `GET /v1/uploads/{id}` for fresh URLs of missing parts. No abort route: unfinished uploads expire after a day |
 | Photo `ext` could be jpg, png, webp or heic; video up to 200 MB | Photos `image/jpeg`, `image/png`, `image/webp` up to 5 MB (no SVG, GIF, BMP, TIFF, HEIC); video up to 200 MB. The phone sends the sha256, the server rechecks it |
 | Submission `photoUrls`, `videoUrl`, `media` | `photoUploadIds` (1 to 3) or `videoUploadId`. URL fields are rejected. Still 202, and idempotent on `participationId` + `seqNum` |

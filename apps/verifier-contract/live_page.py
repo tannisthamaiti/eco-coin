@@ -50,8 +50,9 @@ const log = (m) => { $("log").textContent += m + "\n"; $("log").scrollTop = 1e9;
 $("pid").value = "live-" + new Date().toISOString().slice(0, 10);
 
 async function api(method, path, body) {
-  const r = await fetch("/trial" + path, { method, headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined, credentials: "same-origin" });
+  const form = body instanceof FormData;
+  const r = await fetch("/trial" + path, { method, headers: body && !form ? { "Content-Type": "application/json" } : {},
+    body: form ? body : body ? JSON.stringify(body) : undefined, credentials: "same-origin" });
   const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch {}
   if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${(j && j.message) || text.slice(0, 200)}`);
   return j && "data" in j && j.success ? j.data : j;
@@ -82,7 +83,10 @@ $("go").onclick = async () => {
   try {
     log(`Hashing ${file.name} (${(file.size / 1048576).toFixed(1)} MB)…`);
     const sha256 = await sha256Hex(file);
-    const plan = await api("POST", "/v1/uploads", { kind: "video", mime: file.type || "video/mp4", bytes: file.size, sha256 });
+    const fields = new FormData();
+    fields.append("kind", "video"); fields.append("mime", file.type || "video/mp4");
+    fields.append("bytes", String(file.size)); fields.append("sha256", sha256);
+    const plan = await api("POST", "/v1/uploads", fields);
     log(`POST /v1/uploads → ${plan.uploadId}, ${plan.multipart.partCount} parts of 10 MB`);
     const size = plan.multipart.partSize, parts = plan.multipart.parts, done = [];
     let next = 0;

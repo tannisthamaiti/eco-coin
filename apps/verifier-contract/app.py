@@ -34,7 +34,7 @@ import re
 import time
 from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request, Response
+from fastapi import Depends, FastAPI, Form, Header, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -616,11 +616,13 @@ def options(template: str, version: str, eventId: str = Path(pattern=ID)):
 
 @app.post("/v1/uploads", tags=["Uploads"], status_code=201, response_model=Ok[UploadPlan],
           summary="Start an upload: one PUT for a photo, 10 MB parts for a video",
-          description="Limits: photo jpeg/png/webp ≤ 5 MB; video ≤ 200 MB. The server picks the storage key "
+          description="Send kind, mime, bytes and sha256 as form fields (multipart/form-data). "
+                      "The file itself is not sent here: PUT it to the URLs in the reply. "
+                      "Limits: photo jpeg/png/webp ≤ 5 MB; video ≤ 200 MB. The server picks the storage key "
                       "(incoming/<uploadId>, then evidence/sha256/...); it never contains a user id. "
                       "Unfinished uploads are cleaned up after a day, so there is no abort route.",
           responses=errors(400, 422))
-def create_upload(body: UploadCreate):
+def create_upload(body: Annotated[UploadCreate, Form(media_type="multipart/form-data")]):
     check_upload_rules(body)
     upload_id = "up_7f3c9a1b2c"
     if body.kind == "photo":
