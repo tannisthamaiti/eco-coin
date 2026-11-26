@@ -18,8 +18,10 @@ Paths:   /v1/...      phone and mini-app routes (no login)
 Replies are wrapped as {"success": true, "data": ...}. Every error, including
 validation errors, is {"statusCode", "success": false, "message"}.
 
-Uploads: the phone POSTs the file as multipart/form-data (one field, file) to
-https://upload.escache.org/ecocoin/uploads/v1/uploads and gets an upload id.
+Uploads (Hetzner, https://upload.escache.org/ecocoin/uploads), two ways to get an upload id:
+  1. POST /v1/uploads with the file as multipart/form-data (one field, file).
+  2. POST /v1/uploads/presign (field mime), PUT the file to the signed R2 URL,
+     then POST /v1/uploads/{uploadId}/complete.
 Submissions carry upload ids, never URLs. The server chooses the storage key
 (no user id in it) and hands ML fresh signed links.
 
@@ -34,7 +36,7 @@ import re
 import time
 from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Path, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Path, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -182,6 +184,17 @@ class UploadInfo(BaseModel):
     sha256: str
     probe: Optional[Probe] = None
     rejectReason: Optional[Literal["SHA256_MISMATCH", "SIZE_MISMATCH", "TYPE_MISMATCH", "MEDIA_UNREADABLE"]] = None
+
+
+class PresignPlan(BaseModel):
+    uploadId: str = Field(pattern=UPLOAD_ID, examples=["up_7f3c9a1b2c"])
+    kind: Literal["photo", "video"]
+    status: Literal["pending"] = "pending"
+    method: Literal["PUT"] = "PUT"
+    url: str = Field(description="PUT the whole file here, straight to R2. Valid 1 h")
+    headers: dict[str, str] = Field(description="Send exactly these headers with the PUT (Content-Type is signed)")
+    maxBytes: int = Field(description="photo 5 MB, video 200 MB. Checked at complete; a bigger file is deleted")
+    expiresAt: str
 
 
 KIND_OF = {**{m: "photo" for m in PHOTO_MIME}, **{m: "video" for m in VIDEO_MIME}}
@@ -585,6 +598,37 @@ async def create_upload(file: Annotated[UploadFile, File(description="The photo 
         fail(400, "file is empty")
     return Ok(data=UploadInfo(uploadId="up_7f3c9a1b2c", kind=kind, status="ready", mime=mime, bytes=size,
                               sha256=digest.hexdigest()))
+
+
+@app.post("/v1/uploads/presign", tags=["Uploads"], status_code=201, response_model=Ok[PresignPlan],
+          summary="Presigned upload, step 1: get a signed R2 PUT URL",
+          description="Live at https://upload.escache.org/ecocoin/uploads/v1/uploads/presign. "
+                      "Use this instead of POST /v1/uploads when the phone should send the bytes straight to R2. "
+                      "One form field, mime (image/jpeg, image/png, image/webp, video/mp4, video/quicktime or video/3gpp). "
+                      "Then PUT the file to url with the headers given, and call POST /v1/uploads/{uploadId}/complete.",
+          responses=errors(400, 422))
+def presign_upload(mime: Annotated[str, Form(media_type="multipart/form-data", examples=["video/mp4"], description="The file's type")]):
+    mime = mime.split(";")[0].strip().lower()
+    kind = KIND_OF.get(mime)
+    if not kind:
+        fail(400, f"mime must be one of {', '.join(PHOTO_MIME + VIDEO_MIME)}")
+    ext = mime.split("/")[1].replace("jpeg", "jpg").replace("quicktime", "mov").replace("3gpp", "3gp")
+    upload_id = "up_7f3c9a1b2c"
+    return Ok(data=PresignPlan(uploadId=upload_id, kind=kind, maxBytes=LIMITS[kind], headers={"Content-Type": mime},
+                               url=f"https://<account>.r2.cloudflarestorage.com/barterwater-videos/verifier/{kind}s/demo/2026-11-26/{upload_id}.{ext}?X-Amz-Signature=...",
+                               expiresAt="2026-11-26T19:00:00Z"))
+
+
+@app.post("/v1/uploads/{uploadId}/complete", tags=["Uploads"], response_model=Ok[UploadInfo],
+          summary="Presigned upload, step 3: finish after the PUT",
+          description="Live at https://upload.escache.org/ecocoin/uploads/v1/uploads/{uploadId}/complete. No body. "
+                      "The server reads the stored file's size and computes its sha256, then the upload is ready. "
+                      "400 if the file is empty or over the limit (it is deleted; ask for a new URL); "
+                      "409 if nothing was PUT yet. Calling it again returns the same reply.",
+          responses=errors(400, 404, 409))
+def complete_upload(uploadId: str = Path(pattern=UPLOAD_ID)):
+    return Ok(data=UploadInfo(uploadId=uploadId, kind="video", status="ready", mime="video/mp4", bytes=95 * MB,
+                              sha256=sha(uploadId)))
 
 
 @app.get("/v1/uploads/{uploadId}", tags=["Uploads"], response_model=Ok[UploadInfo],

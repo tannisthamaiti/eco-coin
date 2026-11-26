@@ -5,7 +5,7 @@ A FastAPI contract for the photo, video and recital checks, aligned with the ML 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
 uvicorn app:app --reload     # Swagger at http://127.0.0.1:8000/docs
-pytest                       # 28 contract tests
+pytest                       # 29 contract tests
 bash deploy.sh               # Vercel (FastAPI zero-config)
 ```
 
@@ -18,7 +18,7 @@ bash deploy.sh               # Vercel (FastAPI zero-config)
 |---|---|
 | `/api/v1/verifier/...` | `/v1/verifier/...` (worker routes under `/ml/v1/`) |
 | `GET /upload/signature` returns `publicUrl`, key has the user id | `POST /v1/uploads` takes `multipart/form-data` with one field, `file`. The server reads the type, size and sha256 from the file itself and returns a ready `uploadId`; it picks the key (`evidence/sha256/...`) |
-| `POST /upload/video/start`, `complete`, `abort` | Gone: the video is one `POST /v1/uploads` too. `GET /v1/uploads/{id}` gives the status |
+| `POST /upload/video/start`, `complete`, `abort` | The video is one `POST /v1/uploads` too. Or presigned: `POST /v1/uploads/presign` (form field `mime`) gives a signed R2 PUT URL, then `POST /v1/uploads/{id}/complete` checks the size and computes the sha256. `GET /v1/uploads/{id}` gives the status |
 | Photo `ext` could be jpg, png, webp or heic; video up to 200 MB | Photos `image/jpeg`, `image/png`, `image/webp` up to 5 MB (no SVG, GIF, BMP, TIFF, HEIC); video up to 200 MB. The server computes the sha256 |
 | Submission `photoUrls`, `videoUrl`, `media` | `photoUploadIds` (1 to 3) or `videoUploadId`. URL fields are rejected. Still 202, and idempotent on `participationId` + `seqNum` |
 | Verdict `{result, score, reasons[str], count, findings, model: str}` | Result envelope `{outcome, score, reasons[{code, text{en, hi}}], metrics, flags, model{id, version}, rawOutputSha256, checkedAt}`. `metrics.kind` is `image_assess`, `video_assess` or `recitation`; a recital has 29 `perStanza` entries (heard, weak, missed) |
@@ -42,4 +42,4 @@ bash deploy.sh               # Vercel (FastAPI zero-config)
 
 ## Upload size
 
-Vercel functions take request bodies up to 4.5 MB, so the real `POST /v1/uploads` runs on Hetzner: https://upload.escache.org/ecocoin/uploads/v1/uploads (pm2 `ecocoin-uploads`, source `apps/upload-service` on branch `recital-worker-v1`). It streams the file to R2 and writes the same upload record the verifier trial reads at submit time. On eco-coin-contract.vercel.app, "Try it out" on this route works only for files under 4.5 MB; locally (`uvicorn`) the full limits apply.
+Vercel functions take request bodies up to 4.5 MB, so the real upload routes (`POST /v1/uploads`, `/v1/uploads/presign`, `/v1/uploads/{id}/complete`) run on Hetzner under https://upload.escache.org/ecocoin/uploads (pm2 `ecocoin-uploads`, source `apps/upload-service` on branch `recital-worker-v1`). It streams the file to R2 and writes the same upload record the verifier trial reads at submit time. A presigned PUT from a browser needs the R2 bucket's CORS rule to allow that site; phones need nothing. On eco-coin-contract.vercel.app, "Try it out" on this route works only for files under 4.5 MB; locally (`uvicorn`) the full limits apply.

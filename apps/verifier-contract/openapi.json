@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Eco-coin check APIs",
-    "description": "Eco-coin check APIs, contract v1 (FastAPI).\n\nPhoto check, video check, recital check and resubmission, aligned with the\nML Verifier Contract. Every route returns example data, so \"Try it out\" in\n/docs shows the reply shape. Input limits, the lease rules and the request\nsignature are checked for real, so the error replies can be tried too.\n\nRun:   pip install -r requirements.txt\n       uvicorn app:app --reload        then open http://127.0.0.1:8000/docs\n\nTest a real video: /live runs this flow against the live verifier (log in, pick the\nPaani option, upload an mp4, see the real result and the 29-stanza strip).\n\nPaths:   /v1/...      phone and mini-app routes (no login)\n         /ml/v1/...   recital worker on Hetzner (HMAC-signed, no bearer secret)\n         /v1/checks   served by the ML side: one synchronous photo or frame check\n\nReplies are wrapped as {\"success\": true, \"data\": ...}. Every error, including\nvalidation errors, is {\"statusCode\", \"success\": false, \"message\"}.\n\nUploads: the phone POSTs the file as multipart/form-data (one field, file) to\nhttps://upload.escache.org/ecocoin/uploads/v1/uploads and gets an upload id.\nSubmissions carry upload ids, never URLs. The server chooses the storage key\n(no user id in it) and hands ML fresh signed links.\n\nWorker signature: X-Tapatap-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>.\nRequests more than 300 s off are rejected. When ML_WORKER_SECRETS is set\n(comma separated, two during rotation) the HMAC is verified too.\n",
+    "description": "Eco-coin check APIs, contract v1 (FastAPI).\n\nPhoto check, video check, recital check and resubmission, aligned with the\nML Verifier Contract. Every route returns example data, so \"Try it out\" in\n/docs shows the reply shape. Input limits, the lease rules and the request\nsignature are checked for real, so the error replies can be tried too.\n\nRun:   pip install -r requirements.txt\n       uvicorn app:app --reload        then open http://127.0.0.1:8000/docs\n\nTest a real video: /live runs this flow against the live verifier (log in, pick the\nPaani option, upload an mp4, see the real result and the 29-stanza strip).\n\nPaths:   /v1/...      phone and mini-app routes (no login)\n         /ml/v1/...   recital worker on Hetzner (HMAC-signed, no bearer secret)\n         /v1/checks   served by the ML side: one synchronous photo or frame check\n\nReplies are wrapped as {\"success\": true, \"data\": ...}. Every error, including\nvalidation errors, is {\"statusCode\", \"success\": false, \"message\"}.\n\nUploads (Hetzner, https://upload.escache.org/ecocoin/uploads), two ways to get an upload id:\n  1. POST /v1/uploads with the file as multipart/form-data (one field, file).\n  2. POST /v1/uploads/presign (field mime), PUT the file to the signed R2 URL,\n     then POST /v1/uploads/{uploadId}/complete.\nSubmissions carry upload ids, never URLs. The server chooses the storage key\n(no user id in it) and hands ML fresh signed links.\n\nWorker signature: X-Tapatap-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + \".\" + raw body)>.\nRequests more than 300 s off are rejected. When ML_WORKER_SECRETS is set\n(comma separated, two during rotation) the HMAC is verified too.\n",
     "version": "1.0.0"
   },
   "paths": {
@@ -300,6 +300,132 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/uploads/presign": {
+      "post": {
+        "tags": [
+          "Uploads"
+        ],
+        "summary": "Presigned upload, step 1: get a signed R2 PUT URL",
+        "description": "Live at https://upload.escache.org/ecocoin/uploads/v1/uploads/presign. Use this instead of POST /v1/uploads when the phone should send the bytes straight to R2. One form field, mime (image/jpeg, image/png, image/webp, video/mp4, video/quicktime or video/3gpp). Then PUT the file to url with the headers given, and call POST /v1/uploads/{uploadId}/complete.",
+        "operationId": "presign_upload_v1_uploads_presign_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_presign_upload_v1_uploads_presign_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_PresignPlan_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: the body breaks a rule (limit, type or mismatch)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Body or path does not match the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/uploads/{uploadId}/complete": {
+      "post": {
+        "tags": [
+          "Uploads"
+        ],
+        "summary": "Presigned upload, step 3: finish after the PUT",
+        "description": "Live at https://upload.escache.org/ecocoin/uploads/v1/uploads/{uploadId}/complete. No body. The server reads the stored file's size and computes its sha256, then the upload is ready. 400 if the file is empty or over the limit (it is deleted; ask for a new URL); 409 if nothing was PUT yet. Calling it again returns the same reply.",
+        "operationId": "complete_upload_v1_uploads__uploadId__complete_post",
+        "parameters": [
+          {
+            "name": "uploadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^up_[A-Za-z0-9]{8,40}$",
+              "title": "Uploadid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok_UploadInfo_"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: the body breaks a rule (limit, type or mismatch)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state (used seqNum, stale lease, upload not ready, ...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -951,6 +1077,23 @@
           "file"
         ],
         "title": "Body_create_upload_v1_uploads_post"
+      },
+      "Body_presign_upload_v1_uploads_presign_post": {
+        "properties": {
+          "mime": {
+            "type": "string",
+            "title": "Mime",
+            "description": "The file's type",
+            "examples": [
+              "video/mp4"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "mime"
+        ],
+        "title": "Body_presign_upload_v1_uploads_presign_post"
       },
       "CheckError": {
         "properties": {
@@ -1913,6 +2056,23 @@
         ],
         "title": "Ok[Lease]"
       },
+      "Ok_PresignPlan_": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/PresignPlan"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "Ok[PresignPlan]"
+      },
       "Ok_Status_": {
         "properties": {
           "success": {
@@ -2022,6 +2182,70 @@
           "sha256"
         ],
         "title": "PerImage"
+      },
+      "PresignPlan": {
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "pattern": "^up_[A-Za-z0-9]{8,40}$",
+            "title": "Uploadid",
+            "examples": [
+              "up_7f3c9a1b2c"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "photo",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "const": "pending",
+            "title": "Status",
+            "default": "pending"
+          },
+          "method": {
+            "type": "string",
+            "const": "PUT",
+            "title": "Method",
+            "default": "PUT"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "PUT the whole file here, straight to R2. Valid 1 h"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Headers",
+            "description": "Send exactly these headers with the PUT (Content-Type is signed)"
+          },
+          "maxBytes": {
+            "type": "integer",
+            "title": "Maxbytes",
+            "description": "photo 5 MB, video 200 MB. Checked at complete; a bigger file is deleted"
+          },
+          "expiresAt": {
+            "type": "string",
+            "title": "Expiresat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uploadId",
+          "kind",
+          "url",
+          "headers",
+          "maxBytes",
+          "expiresAt"
+        ],
+        "title": "PresignPlan"
       },
       "Probe": {
         "properties": {

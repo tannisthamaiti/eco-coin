@@ -100,7 +100,19 @@ def test_no_login_needed_on_v1():
 def test_upload_status():
     d = c.get(f"/v1/uploads/{UP}").json()["data"]
     assert d["status"] == "ready" and "missingParts" not in d
-    assert c.post(f"/v1/uploads/{UP}/complete", json={"parts": []}).status_code in (404, 405)
+
+
+def test_presign_then_complete():
+    r = c.post("/v1/uploads/presign", data={"mime": "video/mp4"})
+    assert r.status_code == 201, r.text
+    d = r.json()["data"]
+    assert d["method"] == "PUT" and d["headers"] == {"Content-Type": "video/mp4"} and d["maxBytes"] == 200 * MB
+    assert d["url"].endswith(".mp4?X-Amz-Signature=...") and d["status"] == "pending"
+    assert c.post(f"/v1/uploads/{d['uploadId']}/complete").json()["data"]["status"] == "ready"
+    assert_error(c.post("/v1/uploads/presign", data={"mime": "image/heic"}), 400)
+    assert_error(c.post("/v1/uploads/presign", data={}), 422)
+    ref = app.openapi()["paths"]["/v1/uploads/presign"]["post"]["requestBody"]["content"]
+    assert "application/x-www-form-urlencoded" in ref or "multipart/form-data" in ref
 
 
 # submissions
