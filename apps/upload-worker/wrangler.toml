@@ -8,14 +8,12 @@ name = "ecocoin-uploads"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
 workers_dev = false
-# Default account: holds the barterwater.observer zone.
+# Default account: holds the barterwater.observer zone. The barterwater-videos bucket is in
+# another account (Dev@barterwater, 7ead80dbcd8dce079b7ac85329befd54), so the Worker reaches
+# it through R2's S3 API with the secrets above (R2_ACCOUNT_ID = that account), not a binding.
 account_id = "18613f91c28d90fbcf5ef0dec6c18515"
 
 routes = [{ pattern = "upload.barterwater.observer", zone_name = "barterwater.observer", custom_domain = true }]
-
-[[r2_buckets]]
-binding = "BUCKET"
-bucket_name = "barterwater-videos"
 
 # Per-IP limit on POSTs: 30 a minute.
 [[ratelimits]]

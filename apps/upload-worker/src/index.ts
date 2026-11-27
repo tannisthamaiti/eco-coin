@@ -1,4 +1,4 @@
-import { presignPut } from "./sign";
+import { presignPut, R2 } from "./sign";
 
 /**
  * Presigned uploads as a Cloudflare Worker (Tannistha, 2026-11-26), at
@@ -14,7 +14,6 @@ import { presignPut } from "./sign";
  * so the verifier trial reads these uploads unchanged.
  */
 export interface Env {
-  BUCKET: R2Bucket;
   /** Optional Workers rate limiting binding (per IP). */
   RL?: { limit(o: { key: string }): Promise<{ success: boolean }> };
   BUCKET_NAME: string;
@@ -53,12 +52,12 @@ const prefixOf = (env: Env) => {
   const p = (env.VERIFIER_PREFIX ?? "verifier/").replace(/^\/+/, "");
   return p === "" || p.endsWith("/") ? p : `${p}/`;
 };
-const getJson = async (env: Env, key: string) => {
-  const o = await env.BUCKET.get(key);
-  return o ? JSON.parse(await o.text()) : null;
-};
-const putJson = (env: Env, key: string, v: unknown) =>
-  env.BUCKET.put(key, JSON.stringify(v), { httpMetadata: { contentType: "application/json" } });
+/** R2 over its S3 API with the signing keys: the bucket is in another account than this Worker. */
+const r2 = (env: Env) => new R2({ accountId: env.R2_ACCOUNT_ID, accessKeyId: env.R2_ACCESS_KEY_ID,
+  secretAccessKey: env.R2_SECRET_ACCESS_KEY }, env.BUCKET_NAME);
+const hasKeys = (env: Env) => Boolean(env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY);
+const getJson = (env: Env, key: string) => r2(env).getJson(key);
+const putJson = (env: Env, key: string, v: unknown) => r2(env).putJson(key, v);
 
 function uploadInfo(r: UploadRecord) {
   return { uploadId: r.uploadId, kind: r.kind, status: r.status, mime: r.mime, bytes: r.bytes, sha256: r.sha256,
@@ -122,15 +121,15 @@ async function complete(id: string, env: Env): Promise<UploadRecord> {
   const rec = (await getJson(env, recKey)) as UploadRecord | null;
   if (!rec || rec.owner !== DEMO_USER) throw new Fail(404, "No such upload.");
   if (rec.status === "ready") return rec;
-  const head = await env.BUCKET.head(rec.key);
+  const head = await r2(env).head(rec.key);
   if (!head) throw new Fail(409, "The file is not there yet. PUT it to the presigned URL first.");
   const limit = LIMITS[rec.kind];
   if (head.size === 0 || head.size > limit) {
-    await env.BUCKET.delete(rec.key).catch(() => {});
+    await r2(env).delete(rec.key).catch(() => {});
     throw new Fail(400, head.size === 0 ? "file is empty" : `${rec.kind} is over ${limit / MB} MB; it was deleted. Ask for a new URL.`);
   }
-  const obj = await env.BUCKET.get(rec.key);
-  if (!obj) throw new Fail(409, "The file is not there yet. PUT it to the presigned URL first.");
+  const obj = await r2(env).get(rec.key);
+  if (!obj?.body) throw new Fail(409, "The file is not there yet. PUT it to the presigned URL first.");
   const digest = new crypto.DigestStream("SHA-256");
   await obj.body.pipeTo(digest);
   const sha256 = [...new Uint8Array(await digest.digest)].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -160,9 +159,10 @@ export default {
     try {
       if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
       if (path === "/health" && req.method === "GET") {
-        const keys = Boolean(env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY);
-        const listed = await env.BUCKET.list({ prefix: `${prefixOf(env)}uploads/`, limit: 1 })
-          .then((l) => l.objects.length > 0, () => null);
+        const keys = hasKeys(env);
+        const listed = keys
+          ? await r2(env).any(`${prefixOf(env)}uploads/`).catch((e) => { console.error("[health]", String(e)); return null; })
+          : null;
         const ok = keys && listed !== null;
         return json(ok ? 200 : 503, { ok, bucket: env.BUCKET_NAME, prefix: prefixOf(env), signingKeys: keys,
           verifierRecordsFound: listed }, h);
@@ -171,8 +171,8 @@ export default {
         const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
         if (!(await env.RL.limit({ key: ip })).success) throw new Fail(429, "Too many requests. Slow down and try again in a minute.");
       }
+      if (req.method === "POST" && !hasKeys(env)) throw new Fail(503, "R2 signing keys are not set.");
       if (path === "/v1/uploads/presign" && req.method === "POST") {
-        if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_ACCOUNT_ID) throw new Fail(503, "R2 signing keys are not set.");
         return json(201, { success: true, data: await presign(req, env, new Date()) }, h);
       }
       const done = path.match(/^\/v1\/uploads\/([^/]+)\/complete$/);
