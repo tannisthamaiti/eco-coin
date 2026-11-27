@@ -15,6 +15,7 @@ account_id = "7ead80dbcd8dce079b7ac85329befd54"
 # custom domain can only attach once a zone is in this account; then add:
 #   routes = [{ pattern = "upload.barterwater.observer", custom_domain = true }]
 workers_dev = true
+preview_urls = false
 
 # Per-IP limit on POSTs: 30 a minute.
 [[ratelimits]]
