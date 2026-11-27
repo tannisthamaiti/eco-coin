@@ -19,7 +19,9 @@ const UPLOAD_ID = /^up_[0-9a-f]{24}$/;
 const URL_SECONDS = 3600;
 
 async function smallForm(req: IncomingMessage): Promise<Record<string, string>> {
-  const type = String(req.headers["content-type"] ?? "").toLowerCase();
+  // Keep the original case: the multipart boundary is case-sensitive.
+  const rawType = String(req.headers["content-type"] ?? "");
+  const type = rawType.toLowerCase();
   const chunks: Buffer[] = [];
   let n = 0;
   for await (const c of req) {
@@ -34,7 +36,7 @@ async function smallForm(req: IncomingMessage): Promise<Record<string, string>> 
   if (!type.startsWith("multipart/form-data") && !type.startsWith("application/x-www-form-urlencoded")) {
     throw new Fail(422, "Send form data with one field, mime.");
   }
-  const form = await new Request("http://x/", { method: "POST", headers: { "content-type": type }, body: new Uint8Array(raw) })
+  const form = await new Request("http://x/", { method: "POST", headers: { "content-type": rawType }, body: new Uint8Array(raw) })
     .formData().catch(() => { throw new Fail(400, "The body is not valid form data."); });
   const out: Record<string, string> = {};
   for (const [k, v] of form.entries()) if (typeof v === "string") out[k] = v.trim();
