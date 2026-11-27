@@ -3,8 +3,8 @@
  * Path-style URL: https://<account>.r2.cloudflarestorage.com/<bucket>/<key>.
  * When contentType is given it is a signed header, so the caller must send exactly that type.
  *
- * The Worker talks to R2 only through these signed URLs (no R2 binding), because the
- * bucket lives in a different Cloudflare account from the barterwater.observer zone.
+ * The Worker talks to R2 only through these signed URLs (no R2 binding): one set of keys
+ * serves presigning and the rest, and the bucket can live in any account.
  */
 const enc = new TextEncoder();
 

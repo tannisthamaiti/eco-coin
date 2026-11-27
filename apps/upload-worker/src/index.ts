@@ -2,7 +2,7 @@ import { presignPut, R2 } from "./sign";
 
 /**
  * Presigned uploads as a Cloudflare Worker (Tannistha, 2026-11-26), at
- * https://upload.barterwater.observer. The file bytes never pass through here: the
+ * workers.dev (later upload.barterwater.observer). The file bytes never pass through here: the
  * browser PUTs them straight to R2 on the presigned URL.
  *
  *   POST /v1/uploads/presign            form field mime  -> 201 { uploadId, url, method, headers, expiresAt, maxBytes }
@@ -52,7 +52,7 @@ const prefixOf = (env: Env) => {
   const p = (env.VERIFIER_PREFIX ?? "verifier/").replace(/^\/+/, "");
   return p === "" || p.endsWith("/") ? p : `${p}/`;
 };
-/** R2 over its S3 API with the signing keys: the bucket is in another account than this Worker. */
+/** R2 over its S3 API with the signing keys (needed for presigning anyway). */
 const r2 = (env: Env) => new R2({ accountId: env.R2_ACCOUNT_ID, accessKeyId: env.R2_ACCESS_KEY_ID,
   secretAccessKey: env.R2_SECRET_ACCESS_KEY }, env.BUCKET_NAME);
 const hasKeys = (env: Env) => Boolean(env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY);
