@@ -10,6 +10,11 @@ import { presignPut, R2 } from "./sign";
  *   POST /v1/uploads/{uploadId}/complete                 -> UploadInfo (ready), or 400 and the object is deleted
  *   GET  /health
  *
+ * queue(): R2 event notifications for barterwater-videos (object-create under <prefix>videos/)
+ * arrive on the Queue ecocoin-video-landed. Each new video gets a classify marker,
+ * <prefix>external/upload-checks/queue/<when>-<uploadId>.json, which the Hetzner worker claims
+ * through the verifier (apps/api/src/modules/verifier/upload-checks.ts): tree or Paani.
+ *
  * Same behaviour, record (<prefix>uploads/<id>.json) and object keys as apps/upload-service,
  * so the verifier trial reads these uploads unchanged.
  */
@@ -143,7 +148,49 @@ const json = (status: number, body: unknown, extra: Headers) => {
   return new Response(JSON.stringify(body), { status, headers: extra });
 };
 
+/** One R2 event notification (Cloudflare's message body). */
+export type R2Event = {
+  account?: string; bucket?: string; action?: string; eventTime?: string;
+  object?: { key?: string; size?: number; eTag?: string };
+};
+type QueueMessage<T> = { body: T; ack(): void; retry(): void };
+
+/**
+ * The classify marker for one R2 event, or null when it is not a new video of ours. Only
+ * /v1/uploads videos (up_<24 hex>) are taken, so the front end can poll by its uploadId.
+ */
+export function markerFor(ev: R2Event, prefix: string, now: Date): { key: string; body: Record<string, unknown> } | null {
+  const key = ev?.object?.key ?? "";
+  if (!["PutObject", "CompleteMultipartUpload", "CopyObject"].includes(ev?.action ?? "")) return null;
+  if (!key.startsWith(`${prefix}videos/`) || key.includes("..")) return null;
+  const uploadId = key.slice(key.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "");
+  if (!UPLOAD_ID.test(uploadId)) return null;
+  const at = ev.eventTime && !Number.isNaN(Date.parse(ev.eventTime)) ? new Date(ev.eventTime) : now;
+  const when = at.toISOString().replace(/[-:.TZ]/g, "").slice(0, 17);
+  return {
+    key: `${prefix}external/upload-checks/queue/${when}-${uploadId}.json`,
+    body: { uploadId, key, bytes: ev.object?.size ?? null, at: at.toISOString() },
+  };
+}
+
 export default {
+  async queue(batch: { messages: QueueMessage<R2Event>[] }, env: Env): Promise<void> {
+    const prefix = prefixOf(env);
+    for (const msg of batch.messages) {
+      try {
+        const m = markerFor(msg.body, prefix, new Date());
+        if (m) {
+          await putJson(env, m.key, m.body);
+          console.log(`[landed] ${m.body.uploadId} queued for the tree/Paani check`);
+        }
+        msg.ack();
+      } catch (err: any) {
+        console.error("[landed]", err?.stack ?? err);
+        msg.retry();
+      }
+    }
+  },
+
   async fetch(req: Request, env: Env): Promise<Response> {
     const h = new Headers();
     const origin = req.headers.get("origin") ?? "";

@@ -71,6 +71,7 @@ FULL_PASS_SHARE = float(ENV("FULL_PASS_SHARE", "0.7"))        # PASS: at least t
 FULL_FAIL_SHARE = float(ENV("FULL_FAIL_SHARE", "0.4"))        # FAIL: less than this share heard
 FULL_ORDER_SHARE = float(ENV("FULL_ORDER_SHARE", "0.8"))      # "in order": this share of heard stanzas in sequence
 FRAMES_PER_S = 50                                              # MMS emits one frame per 20 ms
+KINDS = [k for k in ENV("KINDS", "recitation,classify").split(",") if k]  # job kinds to claim
 GAZE = ENV("GAZE", "1") == "1"                                 # whole-recital jobs: also check where the singer looks
 
 torch.set_num_threads(int(ENV("TORCH_THREADS", "1")))
@@ -531,7 +532,9 @@ def run():
             continue
         try:
             while in_window():
-                claimed = api("/ml/v1/jobs/claim", {"kinds": ["recitation"], "max": 1})
+                # "classify": a video that just landed in R2, tree or Paani. It is the same whole-recital
+                # search; the API reads the class (and, for Paani, the recital outcome) from the stanzas.
+                claimed = api("/ml/v1/jobs/claim", {"kinds": KINDS, "max": 1})
                 if not claimed or not claimed.get("jobs"):
                     break
                 for leased in claimed["jobs"]:
