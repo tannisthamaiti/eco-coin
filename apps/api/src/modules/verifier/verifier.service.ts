@@ -76,11 +76,11 @@ type ExternalJob = {
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** A failed recital with fewer than this share of stanzas even possibly heard is treated as "no recitation in it". */
-const NOTHING_HEARD_SHARE = 0.1;
+export const NOTHING_HEARD_SHARE = 0.1;
 /** Recital thresholds (contract v1: ours, applied to the worker's metrics). PASS needs this share heard and in order. */
-const RECITAL_PASS_COVERAGE = 0.7;
+export const RECITAL_PASS_COVERAGE = 0.7;
 /** FAIL below this share heard; anything between is UNCERTAIN. */
-const RECITAL_FAIL_COVERAGE = 0.4;
+export const RECITAL_FAIL_COVERAGE = 0.4;
 /** Contract v1 job id of a recital: <job id>:ml.recitation. */
 const RECITAL_STAGE = "ml.recitation";
 /** The recital worker's model, as named in the CheckRequest. */

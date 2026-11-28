@@ -1,5 +1,9 @@
 # Presigned upload service as a Cloudflare Worker (Workers Paid).
 # Deploy:  cd apps/upload-worker && npx wrangler deploy
+# Tree/Paani check when a video lands (once, before the first deploy with the consumer below):
+#   npx wrangler queues create ecocoin-video-landed
+#   npx wrangler r2 bucket notification create barterwater-videos --event-type object-create \
+#     --queue ecocoin-video-landed --prefix verifier/videos/
 # Secrets (once, never in this file):
 #   npx wrangler secret put R2_ACCOUNT_ID
 #   npx wrangler secret put R2_ACCESS_KEY_ID
@@ -31,3 +35,10 @@ ALLOWED_ORIGINS = "https://eco-coin-contract.vercel.app,https://eco-coin-verifie
 
 [observability]
 enabled = true
+
+# R2 event notifications for new videos (see the commands at the top); queue() in src/index.ts.
+[[queues.consumers]]
+queue = "ecocoin-video-landed"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5

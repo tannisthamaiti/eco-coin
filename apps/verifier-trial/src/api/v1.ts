@@ -11,7 +11,7 @@ import { SaveEventSchema, SubmissionEnvelopeSchema, type VerifierSubmissionStatu
 import { z } from "zod";
 import { verifierPrefix, verifierR2FromEnv } from "../../../api/src/modules/verifier/verifier.store.js";
 import { readSession } from "../auth.js";
-import { TEMPLATE, body, query, send, setup, takeCheckSlot, type Req, type Res } from "../common.js";
+import { TEMPLATE, body, query, send, setup, takeCheckSlot, uploadChecksSetup, type Req, type Res } from "../common.js";
 
 /**
  * The phone and mini-app routes of the ML verifier contract v1 (apps/verifier-contract),
@@ -20,6 +20,7 @@ import { TEMPLATE, body, query, send, setup, takeCheckSlot, type Req, type Res }
  *   POST /v1/uploads  (form fields)                    r=create     -> 201 UploadPlan
  *   POST /v1/uploads/:uploadId/complete                r=complete   -> UploadInfo (ready)
  *   GET  /v1/uploads/:uploadId                         r=get        -> UploadInfo, fresh URLs for missing parts
+ *   GET  /v1/uploads/:uploadId/check                   r=check      -> tree / Paani check: queued | checking | done (+ result)
  *   POST /v1/verifier/:template/:version/submissions   r=submit     -> 202 Status
  *   GET  /v1/verifier/:template/:version/events/:eventId/submissions/:participationId/:seqNum   r=status
  *   GET  /v1/verifier/:template/:version/events/:eventId/options       r=options    -> the published options
@@ -111,6 +112,7 @@ export default async function v1(req: Req, res: Res) {
     const r = query(req, "r");
     if (r === "create" && req.method === "POST") return ok(res, 201, await createUpload(user, UploadCreateSchema.parse(await formFields(req))));
     if (r === "complete" && req.method === "POST") return ok(res, 200, await completeUpload(user, query(req, "id"), await body(req)));
+    if (r === "check" && req.method === "GET") return ok(res, 200, await uploadChecksSetup().status(query(req, "id")));
     if (r === "get" && req.method === "GET") return ok(res, 200, await uploadInfo(await recordOf(user, query(req, "id"))));
     if (r === "submit" && req.method === "POST") return await submit(req, res, user, role);
     if (r === "events" && req.method === "GET") return ok(res, 200, await listForLive());
