@@ -24,7 +24,7 @@ test("presign/account keeps the account number on the record and in /check", asy
   const { uploadId, accountNumber, url } = r.body.data;
   assert.match(uploadId, /^up_[0-9a-f]{24}$/); assert.equal(accountNumber, "ACC-0042"); assert.match(url, /X-Amz-Signature/);
   const rec = JSON.parse(files[`verifier/uploads/${uploadId}.json`]);
-  assert.equal(rec.accountNumber, "ACC-0042"); assert.ok(!rec.key.includes("ACC-0042"));
+  assert.equal(rec.accountNumber, "ACC-0042"); assert.match(rec.key, /^verifier\/videos\/ACC-0042\/\d{4}-\d{2}-\d{2}\/up_[0-9a-f]{24}\.mp4$/);
   const c = await check(uploadId);
   assert.equal(c.state, "queued"); assert.equal(c.accountNumber, "ACC-0042");
   files[`verifier/external/upload-checks/results/${uploadId}.json`] = JSON.stringify({ classification: { class: "tree" } });

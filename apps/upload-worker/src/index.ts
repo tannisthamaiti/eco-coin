@@ -8,7 +8,8 @@ import { presignPut, R2 } from "./sign";
  *
  *   POST /v1/uploads/presign            form field mime  -> 201 { uploadId, url, method, headers, expiresAt, maxBytes }
  *   POST /v1/uploads/presign/account    form fields mime, accountNumber -> the same, plus accountNumber; the
- *                                       number is kept on the upload record and returned by /complete and /check
+ *                                       file goes to videos/<accountNumber>/<date>/; the number is also kept on
+ *                                       the upload record and returned by /complete and /check
  *   PUT  <url>                          the file, with the headers given (straight to R2)
  *   POST /v1/uploads/{uploadId}/complete                 -> UploadInfo (ready), or 400 and the object is deleted
  *   GET  /v1/uploads/{uploadId}/check                    -> tree / Paani check: queued | checking | done (+ result)
@@ -122,7 +123,7 @@ async function presign(req: Request, env: Env, now: Date, withAccount = false) {
   const rand = crypto.getRandomValues(new Uint8Array(12));
   const uploadId = `up_${[...rand].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
   const folder = t.kind === "video" ? "videos" : "photos";
-  const key = `${prefix}${folder}/${DEMO_USER}/${now.toISOString().slice(0, 10)}/${uploadId}.${t.ext}`;
+  const key = `${prefix}${folder}/${accountNumber ?? DEMO_USER}/${now.toISOString().slice(0, 10)}/${uploadId}.${t.ext}`;
   const rec: UploadRecord = { uploadId, owner: DEMO_USER, kind: t.kind, mime, bytes: 0, sha256: "", key,
     status: "pending", createdAt: now.toISOString(), ...(accountNumber ? { accountNumber } : {}) };
   await putJson(env, `${prefix}uploads/${uploadId}.json`, rec);
