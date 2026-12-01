@@ -7,6 +7,7 @@ of apps/api/verifier-catalog/tree_plantation/v2/system.md) and a general, drive-
 "speciesConfidence", "samePlant" (all frames show the same plant and place), "samePlantNote", "model", "frames"} or {"error": "..."}; it never raises, so a tree-check failure never costs the
 classification.
 """
+from datetime import datetime, timezone
 import base64
 import json
 import os
@@ -127,6 +128,37 @@ def _ask(system, user_parts, key, max_tokens=MAX_TOKENS):
     raise RuntimeError(last or "Cerebras did not answer")
 
 
+GROWTH = ("grown", "same", "smaller", "gone", "unclear")
+
+
+def _age(at, now=None):
+    """'uploaded 2026-11-20, 11 days before this one' from ISO times; plain wording when unknown."""
+    try:
+        a = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+        n = datetime.fromisoformat(str(now).replace("Z", "+00:00")) if now else datetime.now(timezone.utc)
+        d = (n - a).days
+        return f"uploaded {a.date().isoformat()}, " + ("the same day as this one" if d < 1 else f"{d} day{'s' if d != 1 else ''} before this one")
+    except Exception:
+        return "uploaded earlier (date unknown)"
+
+
+def _growth(v, earlier):
+    """Growth versus the earlier upload the model picked as the same plant (compareWith, 1-based)."""
+    if not earlier:
+        return {"growth": None, "growthNote": "", "growthComparedWith": None, "daysSinceCompared": None}
+    g = str(v.get("growth") or "").lower()
+    i = v.get("compareWith")
+    p = earlier[int(i) - 1][0] if isinstance(i, (int, float)) and 1 <= int(i) <= len(earlier) else None
+    days = None
+    if p and p.get("at"):
+        try:
+            days = (datetime.now(timezone.utc) - datetime.fromisoformat(str(p["at"]).replace("Z", "+00:00"))).days
+        except Exception:
+            days = None
+    return {"growth": g if g in GROWTH and p else None, "growthNote": str(v.get("growthNote") or "")[:300],
+            "growthComparedWith": p.get("uploadId") if p else None, "daysSinceCompared": days}
+
+
 def check(path, compare=None):
     """compare (from the claim, only when the upload has an accountNumber):
     {"past": [{"uploadId", "frameUrl", "hashes"}], "frameUpload": {"url", "key"}}."""
@@ -151,20 +183,22 @@ def check(path, compare=None):
                 frame_uploaded = _put_jpeg(up["url"], jpegs[len(jpegs) // 2])
             except Exception:
                 frame_uploaded = False
-        earlier = []
+        earlier = []  # (upload, jpeg), oldest first
         for p in past:
             try:
                 j = _get(p["frameUrl"]) if p.get("frameUrl") else None
             except Exception:
                 j = None
             if j:
-                earlier.append(j)
+                earlier.append((p, j))
         parts = [{"type": "text", "text": prompt}] + [img(j) for j in jpegs]
         if earlier:
             parts.append({"type": "text", "text": (
-                f"The next {len(earlier)} picture(s) are from EARLIER uploads by the same person, one frame each. "
-                "Do not count them. Use them only for samePlaceAsBefore: is this the same plant or the same spot as before?")})
-            parts += [img(j) for j in earlier]
+                f"The next {len(earlier)} picture(s) are from EARLIER uploads by the same person, one frame each, oldest first. "
+                "Do not count them. Use them only for samePlaceAsBefore, growth and compareWith.")})
+            for i, (p, j) in enumerate(earlier, 1):
+                parts.append({"type": "text", "text": f"Earlier picture {i}: {_age(p.get('at'), compare.get('now'))}."})
+                parts.append(img(j))
         body = _ask(system, parts, key)
         choice = (body.get("choices") or [{}])[0]
         if not (choice.get("message") or {}).get("content") and choice.get("finish_reason") == "length":
@@ -191,6 +225,7 @@ def check(path, compare=None):
             "samePlantNote": str(v.get("samePlantNote") or "")[:300],
             "samePlaceAsBefore": (v.get("samePlaceAsBefore") if earlier and isinstance(v.get("samePlaceAsBefore"), bool) else None),
             "samePlaceNote": (str(v.get("samePlaceNote") or "")[:300] if earlier else ""),
+            **_growth(v, earlier),
             "comparedWith": len(earlier),
             "reusedUploadId": reused if bits is not None and bits <= REUSE_BITS else None,
             "reuseBits": bits,

@@ -74,7 +74,8 @@ test("an account's second video is compared with its first", async () => {
     await worker.queue({ messages: [{ body: { action: "PutObject", object: { key: `verifier/videos/demo/d/${id}.mp4` } }, ack() {}, retry() { throw new Error("retry"); } }] }, env);
     const job = (await post("/ml/v1/jobs/claim", { kinds: ["classify"] })).body.data.jobs[0];
     const tree = { result: "PASS", count: 1, hashes, frameUploaded: true, reusedUploadId: hashes[0] === "ffff" ? a1 : null, reuseBits: 0,
-      samePlaceAsBefore: true, samePlaceNote: "Same wall.", comparedWith: 1 };
+      samePlaceAsBefore: true, samePlaceNote: "Same wall.", comparedWith: 1,
+      growth: "grown", growthNote: "Taller against the stake.", growthComparedWith: a1, daysSinceCompared: 0 };
     const result = { contractVersion: "1", jobId: job.jobId, status: "completed", model: { id: "m", version: "1" },
       result: { flags: ["NO_AUDIO_TRACK"], reasons: [], metrics: { kind: "recitation", perStanza: [], tree } } };
     await post(`/ml/v1/jobs/${job.jobId}/result`, { leaseToken: job.leaseToken, result });
@@ -89,8 +90,11 @@ test("an account's second video is compared with its first", async () => {
   assert.equal(j2.request.task.compare.past[0].uploadId, a1);
   assert.deepEqual(j2.request.task.compare.past[0].hashes, ["ffff"]);
   assert.match(j2.request.task.compare.past[0].frameUrl, /frames\/ACC-42\//);
+  assert.match(j2.request.task.compare.past[0].at, /^\d{4}-\d{2}-\d{2}T/);
+  assert.match(j2.request.task.compare.now, /^\d{4}-\d{2}-\d{2}T/);
   const r = await (await worker.fetch(new Request(`https://w/v1/uploads/${a2}/check`), env)).json() as any;
   assert.equal(r.data.result.tree.reusedUploadId, a1);
   assert.equal(r.data.result.tree.samePlaceAsBefore, true);
+  assert.equal(r.data.result.tree.growth, "grown"); assert.equal(r.data.result.tree.growthComparedWith, a1);
   assert.equal(r.data.result.tree.hashes, undefined);
 });

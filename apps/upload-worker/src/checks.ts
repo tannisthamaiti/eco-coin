@@ -45,6 +45,9 @@ function treeOf(t: any) {
     reusedUploadId: t.reusedUploadId ?? null, reuseBits: t.reuseBits ?? null,
     samePlaceAsBefore: typeof t.samePlaceAsBefore === "boolean" ? t.samePlaceAsBefore : null,
     samePlaceNote: t.samePlaceNote ?? "", comparedWith: t.comparedWith ?? 0,
+    // Is it growing: the matched earlier upload, how long ago, and grown | same | smaller | gone | unclear.
+    growth: t.growth ?? null, growthNote: t.growthNote ?? "", growthComparedWith: t.growthComparedWith ?? null,
+    daysSinceCompared: t.daysSinceCompared ?? null,
     model: t.model ?? null, frames: t.frames ?? null, error: null };
 }
 
@@ -112,10 +115,10 @@ export function createChecks(r2: R2, prefix: string, now: () => Date = () => new
     for (const k of keys) {
       const p = await r2.getJson(k).catch(() => null);
       if (!p?.uploadId) continue;
-      past.push({ uploadId: p.uploadId, hashes: p.hashes ?? [], frameUrl: p.frameKey ? await r2.getUrl(p.frameKey, 6 * 3600) : null });
+      past.push({ uploadId: p.uploadId, at: p.at ?? null, hashes: p.hashes ?? [], frameUrl: p.frameKey ? await r2.getUrl(p.frameKey, 6 * 3600) : null });
     }
     const frameKey = `${prefix}frames/${acct}/${id}.jpg`;
-    return { accountNumber: acct, past, frameUpload: { key: frameKey, url: await r2.putUrl(frameKey, "image/jpeg", 6 * 3600) } };
+    return { accountNumber: acct, now: now().toISOString(), past, frameUpload: { key: frameKey, url: await r2.putUrl(frameKey, "image/jpeg", 6 * 3600) } };
   }
   const markers = async (id?: string) => (await r2.list(`${Y}queue/`)).filter((k) => !id || k.endsWith(`-${id}.json`));
   const idOfJob = (jobId: string) => {
