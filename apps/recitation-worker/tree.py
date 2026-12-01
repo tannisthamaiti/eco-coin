@@ -87,14 +87,14 @@ def reuse_of(mine, past):
 
 def _get(url, limit=3 * 1024 * 1024):
     req = urllib.request.Request(url, headers={"User-Agent": "recitation-worker"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=180) as r:
         data = r.read(limit + 1)
     return data if 0 < len(data) <= limit else None
 
 
 def _put_jpeg(url, data):
     req = urllib.request.Request(url, data=data, method="PUT", headers={"Content-Type": "image/jpeg", "User-Agent": "recitation-worker"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=180) as r:
         return 200 <= r.status < 300
 
 
@@ -104,15 +104,20 @@ def _parse(text):
     return json.loads(text[start:end + 1])
 
 
-def _ask(system, user_parts, key):
-    body = json.dumps({"model": MODEL, "max_tokens": 3000, "temperature": 0,
+# qwen-3.8-27b spends hidden reasoning tokens before the JSON; 3000 ran out on a real 4-frame video
+# (finish_reason "length", no content). Start at TREE_MAX_TOKENS, retry once with double on "length".
+MAX_TOKENS = int(ENV("TREE_MAX_TOKENS", "12000"))
+
+
+def _ask(system, user_parts, key, max_tokens=MAX_TOKENS):
+    body = json.dumps({"model": MODEL, "max_tokens": max_tokens, "temperature": 0,
                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_parts}]}).encode()
     last = None
     for attempt in (1, 2):
         req = urllib.request.Request(ENDPOINT, data=body, method="POST", headers={
             "Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "recitation-worker"})
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=180) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
             last = f"Cerebras answered {e.code}: {e.read()[:200].decode(errors='replace')}"
@@ -162,9 +167,13 @@ def check(path, compare=None):
             parts += [img(j) for j in earlier]
         body = _ask(system, parts, key)
         choice = (body.get("choices") or [{}])[0]
+        if not (choice.get("message") or {}).get("content") and choice.get("finish_reason") == "length":
+            body = _ask(system, parts, key, MAX_TOKENS * 2)
+            choice = (body.get("choices") or [{}])[0]
         answer = (choice.get("message") or {}).get("content")
         if not answer:
-            return {"error": "Cerebras returned no answer" + (" (token budget)" if choice.get("finish_reason") == "length" else "")}
+            used = (body.get("usage") or {}).get("completion_tokens")
+            return {"error": "Cerebras returned no answer" + (f" (token budget, {used} tokens used)" if choice.get("finish_reason") == "length" else "")}
         v = _parse(answer)
         result = str(v.get("result", "")).upper()
         if result not in ("PASS", "FAIL", "UNCERTAIN"):
