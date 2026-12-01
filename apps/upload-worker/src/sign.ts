@@ -89,6 +89,22 @@ export class R2 {
     const r = await this.get(key);
     return r ? JSON.parse(await r.text()) : null;
   }
+  /** Object keys under prefix, oldest name first (one page, up to 1000). */
+  async list(prefix: string): Promise<string[]> {
+    const r = await this.call("GET", "", {}, { query: [["list-type", "2"], ["prefix", prefix], ["max-keys", "1000"]] });
+    const xml = r ? await r.text() : "";
+    return [...xml.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => m[1]!.replace(/&amp;/g, "&")).sort();
+  }
+  async exists(key: string) { return (await this.head(key)) !== null; }
+  /** A signed GET link for one object. */
+  getUrl(key: string, expiresIn: number) {
+    return presign({ ...this.keys, method: "GET", bucket: this.bucket, key, expiresIn, now: new Date() });
+  }
+  /** A signed PUT link for one object with a fixed Content-Type. */
+  putUrl(key: string, contentType: string, expiresIn: number) {
+    return presign({ ...this.keys, method: "PUT", bucket: this.bucket, key, contentType, expiresIn, now: new Date(),
+      query: [["x-id", "PutObject"]] });
+  }
   /** True when at least one object sits under prefix. */
   async any(prefix: string): Promise<boolean> {
     const r = await this.call("GET", "", {}, { query: [["list-type", "2"], ["prefix", prefix], ["max-keys", "1"]] });

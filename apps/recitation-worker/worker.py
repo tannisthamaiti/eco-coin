@@ -262,6 +262,8 @@ class Checker:
 # pass/fail thresholds live on the API; the worker reports metrics and a suggestion.
 
 ML_API_BASE = (ENV("ML_API_BASE") or re.sub(r"/api/v1/?$", "", ENV("API_BASE", "http://127.0.0.1:3006/api/v1"))).rstrip("/")
+# Tree/Paani check of every new video: its queue lives on the upload Worker, not on Vercel.
+CLASSIFY_API_BASE = ENV("CLASSIFY_API_BASE", "https://ecocoin-uploads.dry-dew-f6f7.workers.dev").rstrip("/")
 HEARTBEAT_SECONDS = int(ENV("HEARTBEAT_SECONDS", "300"))
 MODEL_ID, MODEL_VERSION = "paani-mms-fa-int8", ENV("MODEL_VERSION", "1")
 
@@ -280,11 +282,11 @@ def sign(raw, secret, t=None):
     return f"t={t},v1={mac}"
 
 
-def api(path, body=None):
+def api(path, body=None, base=None):
     """Signed POST to the ML routes. Returns the reply's data, or None for 204."""
     raw = json.dumps(body or {}, ensure_ascii=False).encode()
     req = urllib.request.Request(
-        f"{ML_API_BASE}{path}", method="POST", data=raw,
+        f"{base or ML_API_BASE}{path}", method="POST", data=raw,
         headers={"X-Tapatap-Signature": sign(raw, worker_secret()), "Content-Type": "application/json",
                  "User-Agent": "recitation-worker"},
     )
@@ -420,15 +422,15 @@ def footer(raw, t0):
 class Heartbeat:
     """Extends the lease every HEARTBEAT_SECONDS while a job runs; stops when the lease is lost."""
 
-    def __init__(self, job_id, token):
-        self.job_id, self.token = job_id, token
+    def __init__(self, job_id, token, base=None):
+        self.job_id, self.token, self.base = job_id, token, base
         self.stop, self.lost = threading.Event(), False
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def _run(self):
         while not self.stop.wait(HEARTBEAT_SECONDS):
             try:
-                api(f"/ml/v1/jobs/{self.job_id}/heartbeat", {"leaseToken": self.token})
+                api(f"/ml/v1/jobs/{self.job_id}/heartbeat", {"leaseToken": self.token}, self.base)
             except LeaseLost:
                 self.lost = True
                 log(f"lease lost for {self.job_id}")
@@ -452,18 +454,41 @@ def media_error_code(e):
     return "MEDIA_UNREADABLE"
 
 
-def process_job(checker, leased):
-    """One leased whole-recital job: one video, every stanza looked for, one CheckResult back."""
+def not_paani(results):
+    """Same rule as the upload Worker's classify() (apps/upload-worker/src/checks.ts): tree or unsure."""
+    total = len(results)
+    heard = sum(r["outcome"] == "pass" for r in results)
+    possible = sum(r["outcome"] in ("pass", "borderline") for r in results)
+    return not total or possible / total < 0.1 or heard < 3
+
+
+def tree_of(path, compare=None):
+    """Tree check of a video that is not a Paani recital (tree.py). Never raises."""
+    try:
+        import tree
+        return tree.check(path, compare)
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+
+
+def process_job(checker, leased, base=None):
+    """One leased whole-recital job: one video, every stanza looked for, one CheckResult back.
+    A "classify" job that is not a Paani recital also gets the tree check (metrics.tree)."""
     job_id, token = leased["jobId"], leased["leaseToken"]
+    classify = leased.get("request", {}).get("kind") == "classify"
+    compare = (leased.get("request", {}).get("task") or {}).get("compare")
+    tree_res = None
     url = leased["request"]["evidence"][0]["url"]
     t0 = time.time()
-    with Heartbeat(job_id, token) as hb:
+    with Heartbeat(job_id, token, base) as hb:
         try:
             suffix = os.path.splitext(url.split("?")[0])[1] or ".mp4"
             with tempfile.TemporaryDirectory() as tmp:
                 path = os.path.join(tmp, "recital" + suffix)
                 download(url, path)
                 if has_audio(path) is False:
+                    if classify:
+                        tree_res = tree_of(path, compare)
                     raise NoAudio("the video has no sound track")
                 audio = decode_audio(path, MAX_FULL_SECONDS)
                 outcome, results, in_order = checker.check_full(audio)
@@ -472,13 +497,17 @@ def process_job(checker, leased):
                 del audio
                 if print_b64:
                     extra["audioPrint"] = print_b64
-                if GAZE and outcome != "failed":
+                if classify and not_paani(results):
+                    extra["tree"] = tree_res = tree_of(path, compare)
+                elif GAZE and outcome != "failed":
                     extra["gaze"] = gaze_of(path, results)
             result = check_result(job_id, outcome, results, in_order, extra,
                                   {"outcome": outcome, "results": results, "inOrder": in_order}, t0)
         except NoAudio as e:
             # Not a retry: the API decides at once (fails it, or checks it under the event's tree option).
             result = no_audio_result(job_id, f"The video has no sound track ({e}).", t0)
+            if tree_res is not None:
+                result["result"]["metrics"]["tree"] = tree_res
         except TooLarge as e:
             result = error_result(job_id, "permanent_error", "MEDIA_UNREADABLE", str(e), t0)
         except Exception as e:
@@ -487,7 +516,7 @@ def process_job(checker, leased):
         log(f"recital {job_id}: lease lost while checking; result not sent")
         return
     try:
-        saved = api(f"/ml/v1/jobs/{job_id}/result", {"leaseToken": token, "result": result})
+        saved = api(f"/ml/v1/jobs/{job_id}/result", {"leaseToken": token, "result": result}, base)
     except LeaseLost as e:
         log(f"recital {job_id}: result refused (409): {e}")
         return
@@ -495,7 +524,7 @@ def process_job(checker, leased):
     log(f"recital {job_id} attempt {leased.get('attempt')}: {result['status']} "
         f"{(result.get('result') or {}).get('suggestedOutcome', (result.get('error') or {}).get('code'))} -> {saved['status']} "
         f"({m.get('stanzasHeard')}/{m.get('stanzasTotal')} heard, in order {m.get('inOrder')}, "
-        f"gaze {m.get('gaze')}, {time.time() - t0:.0f}s)")
+        f"gaze {m.get('gaze')}, tree {m.get('tree')}, {time.time() - t0:.0f}s)")
 
 
 def audio_print_of(audio):
@@ -524,7 +553,7 @@ def run():
     if len(worker_secret()) < 32:
         raise SystemExit("ML_WORKER_SECRET (or RECITATION_WORKER_SECRET) must be set, 32+ characters, the same value as the API's")
     checker = Checker()
-    log(f"worker up (contract v1); api={ML_API_BASE} window={WINDOW or 'always'} "
+    log(f"worker up (contract v1); api={ML_API_BASE} kinds={','.join(KINDS)} classify={CLASSIFY_API_BASE} window={WINDOW or 'always'} "
         f"pass>{PASS_SCORE} fail<{FAIL_SCORE} margin>={MIN_MARGIN}")
     while True:
         if not in_window():
@@ -532,13 +561,18 @@ def run():
             continue
         try:
             while in_window():
-                # "classify": a video that just landed in R2, tree or Paani. It is the same whole-recital
-                # search; the API reads the class (and, for Paani, the recital outcome) from the stanzas.
-                claimed = api("/ml/v1/jobs/claim", {"kinds": KINDS, "max": 1})
+                # Submitted recitals first (Vercel); then "classify", a video that just landed in R2,
+                # tree or Paani (upload Worker). Both run the same whole-recital stanza search.
+                base, claimed = ML_API_BASE, None
+                if "recitation" in KINDS:
+                    claimed = api("/ml/v1/jobs/claim", {"kinds": ["recitation"], "max": 1})
+                if (not claimed or not claimed.get("jobs")) and "classify" in KINDS:
+                    base = CLASSIFY_API_BASE
+                    claimed = api("/ml/v1/jobs/claim", {"kinds": ["classify"], "max": 1}, base)
                 if not claimed or not claimed.get("jobs"):
                     break
                 for leased in claimed["jobs"]:
-                    process_job(checker, leased)
+                    process_job(checker, leased, base)
         except Exception:
             log("loop error:\n" + traceback.format_exc())
         time.sleep(POLL_SECONDS)
