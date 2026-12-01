@@ -6,7 +6,7 @@ import { presignPut, R2 } from "./sign";
  * workers.dev (later upload.barterwater.observer). The file bytes never pass through here: the
  * browser PUTs them straight to R2 on the presigned URL.
  *
- *   POST /v1/uploads/presign            form field mime  -> 201 { uploadId, url, method, headers, expiresAt, maxBytes }
+ *   POST /v1/uploads/presign            form field mime, optional accountNumber -> 201 { uploadId, url, method, headers, expiresAt, maxBytes }
  *   POST /v1/uploads/presign/account    form fields mime, accountNumber -> the same, plus accountNumber; the
  *                                       file goes to videos/<accountNumber>/<date>/; the number is also kept on
  *                                       the upload record and returned by /complete and /check
@@ -108,12 +108,10 @@ async function readFields(req: Request): Promise<Record<string, string>> {
 
 async function presign(req: Request, env: Env, now: Date, withAccount = false) {
   const fields = await readFields(req);
-  let accountNumber: string | undefined;
-  if (withAccount) {
-    accountNumber = String(fields.accountNumber ?? "").trim();
-    if (!accountNumber) throw new Fail(422, "accountNumber: Field required");
-    if (!ACCOUNT_NUMBER.test(accountNumber)) throw new Fail(400, "accountNumber must be 1 to 64 letters, digits, - or _.");
-  }
+  // accountNumber is optional on /presign and required on /presign/account; when given, the file goes under it.
+  const accountNumber = String(fields.accountNumber ?? "").trim() || undefined;
+  if (withAccount && !accountNumber) throw new Fail(422, "accountNumber: Field required");
+  if (accountNumber && !ACCOUNT_NUMBER.test(accountNumber)) throw new Fail(400, "accountNumber must be 1 to 64 letters, digits, - or _.");
   const mime = String(fields.mime ?? "").split(";")[0]!.trim().toLowerCase();
   if (!mime) throw new Fail(422, "mime: Field required");
   const t = MIME[mime];

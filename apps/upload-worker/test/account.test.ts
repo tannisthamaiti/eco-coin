@@ -31,10 +31,15 @@ test("presign/account keeps the account number on the record and in /check", asy
   assert.equal((await check(uploadId)).accountNumber, "ACC-0042");
 });
 
-test("presign/account needs a valid account number; plain presign is unchanged", async () => {
+test("presign/account needs a valid account number; optional on plain presign", async () => {
   assert.equal((await presign("/v1/uploads/presign/account", { mime: "video/mp4" })).status, 422);
   assert.equal((await presign("/v1/uploads/presign/account", { mime: "video/mp4", accountNumber: "a b/../c" })).status, 400);
-  const p = await presign("/v1/uploads/presign", { mime: "video/mp4", accountNumber: "ignored" });
+  const p = await presign("/v1/uploads/presign", { mime: "video/mp4" });
   assert.equal(p.status, 201); assert.equal(p.body.data.accountNumber, undefined);
   assert.equal((await check(p.body.data.uploadId)).accountNumber, undefined);
+  assert.match(JSON.parse(files[`verifier/uploads/${p.body.data.uploadId}.json`]).key, /^verifier\/videos\/demo\//);
+  const o = await presign("/v1/uploads/presign", { mime: "video/mp4", accountNumber: "ACC-7" });
+  assert.equal(o.status, 201); assert.equal(o.body.data.accountNumber, "ACC-7");
+  assert.match(JSON.parse(files[`verifier/uploads/${o.body.data.uploadId}.json`]).key, /^verifier\/videos\/ACC-7\//);
+  assert.equal((await presign("/v1/uploads/presign", { mime: "video/mp4", accountNumber: "a b" })).status, 400);
 });
