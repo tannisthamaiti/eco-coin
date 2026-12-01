@@ -3,6 +3,7 @@ import { cerebrasConfigured, cerebrasJson } from "../../api/src/modules/verifica
 import { makeImageLoader } from "../../api/src/modules/verifier/verifier.images.js";
 import { indexKind, verifierIndexFromEnv } from "../../api/src/modules/verifier/verifier.index.js";
 import { createVerifier, type Verifier } from "../../api/src/modules/verifier/verifier.service.js";
+import { createUploadChecks, type UploadChecks } from "../../api/src/modules/verifier/upload-checks.js";
 import { videoPrint } from "../../api/src/modules/verifier/verifier.similarity.js";
 import { GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -65,6 +66,23 @@ export function setup(): { verifier: Verifier; store: VerifierStore } {
     throw Object.assign(new Error("The trial is not configured yet: add CEREBRAS_API_KEY and the R2 settings in Vercel."), { statusCode: 503 });
   }
   return { verifier, store };
+}
+
+/** The check that starts when a video lands in R2 (tree or Paani). Needs only the R2 settings. */
+let uploadChecks: UploadChecks | null = null;
+export function uploadChecksSetup(): UploadChecks {
+  if (!uploadChecks) {
+    const s = verifierStoreFromEnv();
+    if (!s) throw Object.assign(new Error("The R2 settings are missing in Vercel."), { statusCode: 503 });
+    uploadChecks = createUploadChecks({
+      store: s,
+      clipUrl: async (key) => {
+        const r2 = verifierR2FromEnv()!;
+        return getSignedUrl(r2.client, new GetObjectCommand({ Bucket: r2.bucket, Key: key }), { expiresIn: 6 * 3600 });
+      },
+    });
+  }
+  return uploadChecks;
 }
 
 export function config() {

@@ -46,6 +46,7 @@ fs.writeFileSync(
       { source: "/v1/live/events", destination: "/api/v1?r=events" },
       { source: "/v1/uploads", destination: "/api/v1?r=create" },
       { source: "/v1/uploads/:id/complete", destination: "/api/v1?r=complete&id=:id" },
+      { source: "/v1/uploads/:id/check", destination: "/api/v1?r=check&id=:id" },
       { source: "/v1/uploads/:id", destination: "/api/v1?r=get&id=:id" },
       { source: "/v1/verifier/:template/:version/submissions", destination: "/api/v1?r=submit&template=:template&version=:version" },
       { source: "/v1/verifier/:template/:version/events/:eventId/options", destination: "/api/v1?r=options&template=:template&version=:version&eventId=:eventId" },

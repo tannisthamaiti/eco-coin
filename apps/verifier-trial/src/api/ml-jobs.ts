@@ -2,7 +2,8 @@ import crypto from "crypto";
 import { MlClaimSchema, MlHeartbeatSchema, MlResultPostSchema } from "@repo/shared";
 import { z } from "zod";
 import { checkMlSignature, ML_SIGNATURE_HEADER, mlSecretsFromEnv } from "../../../api/src/modules/verifier/verifier.mlsign.js";
-import { TEMPLATE, query, send, setup, type Req, type Res } from "../common.js";
+import { CLASSIFY_STAGE } from "../../../api/src/modules/verifier/upload-checks.js";
+import { TEMPLATE, query, send, setup, uploadChecksSetup, type Req, type Res } from "../common.js";
 
 /**
  * The recital worker's calls in the ML verifier contract v1. vercel.json maps:
@@ -36,19 +37,26 @@ export default async function mlJobs(req: Req, res: Res) {
     const action = query(req, "action");
     const id = query(req, "id");
     if (action === "check") return send(res, 200, await runCheck(CheckRequestSchema.parse(json)));
+    // "classify": a video that just landed in R2, tree or Paani (upload-checks.ts). Submitted
+    // recitals go first; classify jobs are claimed when no recital is waiting.
+    const isClassify = id.endsWith(`:${CLASSIFY_STAGE}`);
     if (action === "claim") {
-      const { kinds } = MlClaimSchema.parse(json);
-      const job = await verifier.claimJob(kinds); // one at a time: the worker has one core
+      const asked: unknown[] = Array.isArray(json?.kinds) ? json.kinds : ["recitation"];
+      const rest = asked.filter((k) => k !== "classify");
+      let job: unknown = rest.length ? await verifier.claimJob(MlClaimSchema.parse({ ...json, kinds: rest }).kinds) : null;
+      if (!job && asked.includes("classify")) job = await uploadChecksSetup().claim();
       if (!job) { res.statusCode = 204; return res.end(); }
       return send(res, 200, { success: true, data: { jobs: [job] } });
     }
     if (action === "heartbeat") {
       const { leaseToken } = MlHeartbeatSchema.parse(json);
-      return send(res, 200, { success: true, data: await verifier.heartbeatJob(id, leaseToken) });
+      const data = isClassify ? await uploadChecksSetup().heartbeat(id, leaseToken) : await verifier.heartbeatJob(id, leaseToken);
+      return send(res, 200, { success: true, data });
     }
     if (action === "result") {
       const { leaseToken, result } = MlResultPostSchema.parse(json);
-      return send(res, 200, { success: true, data: await verifier.finishJob(id, leaseToken, result) });
+      const data = isClassify ? await uploadChecksSetup().finish(id, leaseToken, result) : await verifier.finishJob(id, leaseToken, result);
+      return send(res, 200, { success: true, data });
     }
     return fail(res, 404, "Use /ml/v1/jobs/claim, /ml/v1/jobs/{jobId}/heartbeat or /ml/v1/jobs/{jobId}/result.");
   } catch (err: any) {
