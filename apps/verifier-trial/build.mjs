@@ -38,6 +38,22 @@ fs.writeFileSync(
       { source: "/api/help/chat", destination: "https://upload.escache.org/ecocoin/help/api/help/chat" },
       { source: "/api/v1/recitations/worker/claim", destination: "/api/recitation-worker?action=claim" },
       { source: "/api/v1/recitations/worker/:id/result", destination: "/api/recitation-worker?action=result&id=:id" },
+      // ML verifier contract v1: leased, signed recital jobs (src/api/ml-jobs.ts).
+      { source: "/ml/v1/jobs/claim", destination: "/api/ml-jobs?action=claim" },
+      { source: "/ml/v1/jobs/:id/heartbeat", destination: "/api/ml-jobs?action=heartbeat&id=:id" },
+      { source: "/ml/v1/jobs/:id/result", destination: "/api/ml-jobs?action=result&id=:id" },
+      // ML verifier contract v1, phone routes (src/api/v1.ts).
+      { source: "/v1/live/events", destination: "/api/v1?r=events" },
+      { source: "/v1/uploads", destination: "/api/v1?r=create" },
+      { source: "/v1/uploads/:id/complete", destination: "/api/v1?r=complete&id=:id" },
+      { source: "/v1/uploads/:id", destination: "/api/v1?r=get&id=:id" },
+      { source: "/v1/verifier/:template/:version/submissions", destination: "/api/v1?r=submit&template=:template&version=:version" },
+      { source: "/v1/verifier/:template/:version/events/:eventId/options", destination: "/api/v1?r=options&template=:template&version=:version&eventId=:eventId" },
+      { source: "/v1/verifier/:template/:version/events/:eventId/publish", destination: "/api/v1?r=publish&template=:template&version=:version&eventId=:eventId" },
+      { source: "/v1/verifier/:template/:version/events/:eventId", destination: "/api/v1?r=event&template=:template&version=:version&eventId=:eventId" },
+      { source: "/v1/checks", destination: "/api/ml-jobs?action=check" },
+      { source: "/v1/verifier/:template/:version/events/:eventId/submissions/:participationId/:seqNum",
+        destination: "/api/v1?r=status&template=:template&version=:version&eventId=:eventId&participationId=:participationId&seqNum=:seqNum" },
     ],
   }, null, 2),
 );

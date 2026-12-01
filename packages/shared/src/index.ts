@@ -35,3 +35,4 @@ export * from './india.js';
 export * from './verifier.dto.js';
 export * from './recitation.dto.js';
 export * from './recitation-stanzas.js';
+export * from './ml-contract.js';

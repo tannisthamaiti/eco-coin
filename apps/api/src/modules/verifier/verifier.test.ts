@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import type { SaveEventDto, SubmissionEnvelope } from "@repo/shared";
+import type { CheckResultDto, SaveEventDto, SubmissionEnvelope } from "@repo/shared";
 import { buildCatalog } from "./verifier.catalog-build.js";
 import { clearCatalogCache } from "./verifier.catalog.js";
 import { makeImageLoader } from "./verifier.images.js";
@@ -330,6 +330,119 @@ describe("recitation options (checked by the Hetzner worker)", () => {
     const s = await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1);
     expect(s.verdict).toMatchObject({ result: "UNCERTAIN" });
     expect(await v.claimRecitation()).toBeNull();
+  });
+
+  describe("contract v1 (lease, heartbeat, CheckResult)", () => {
+    const H = "a".repeat(64);
+    const strip = (heard: number, total = 29) => Array.from({ length: total }, (_, i) => ({
+      index: i + 1, stanzaId: `s${String(i + 1).padStart(2, "0")}`, status: (i < heard ? "heard" : "missed") as "heard" | "missed",
+      score: i < heard ? 0.8 : 0.05, logScore: i < heard ? -1.2 : -4, startMs: i * 20000,
+    }));
+    const completed = (jobId: string, heard: number, extra: Record<string, unknown> = {}, flags: string[] = []): CheckResultDto => ({
+      contractVersion: "1", jobId, status: "completed",
+      result: { suggestedOutcome: "PASS", score: heard / 29, flags,
+        reasons: [{ code: "RECITAL_OK", text: { en: `${heard} of 29 heard`, hi: "" } }],
+        metrics: { kind: "recitation", stanzasTotal: 29, stanzasHeard: heard, coverage: heard / 29, inOrder: true, perStanza: strip(heard), ...extra } },
+      model: { id: "paani-mms-fa-int8", version: "1" }, rawOutputSha256: H, checkedAt: "2026-10-18T10:05:00Z",
+    });
+    const failedWith = (jobId: string, status: "retryable_error" | "permanent_error"): CheckResultDto => ({
+      contractVersion: "1", jobId, status, error: { code: "MEDIA_UNREADABLE", message: "moov atom missing" },
+      model: { id: "paani-mms-fa-int8", version: "1" }, rawOutputSha256: H, checkedAt: "2026-10-18T10:05:00Z",
+    });
+
+    test("claim gives a CheckRequest with a lease; our thresholds make the verdict; a repeat is idempotent", async () => {
+      const clock = { t: new Date("2026-10-18T10:00:00Z") };
+      const { v, env } = await recitationReady(clock);
+      await v.submit("user1", "tree_plantation", "v1", env(1));
+      await v.idle();
+      expect(await v.claimJob(["image_assess"])).toBeNull();
+      const job = (await v.claimJob(["recitation"]))!;
+      expect(job.jobId).toMatch(/^[0-9a-f]{24}:ml\.recitation$/);
+      expect(job).toMatchObject({ attempt: 1, leaseUntil: "2026-10-18T10:30:00.000Z" });
+      expect(job.request).toMatchObject({
+        contractVersion: "1", kind: "recitation", model: { id: "paani-mms-fa-int8" }, deadline: "2026-10-19T10:00:00.000Z",
+        evidence: [{ role: "video", url: "https://signed.example.org/videos/user1/2026-10-18/a.mp4?sig=1", mime: "video/mp4" }],
+        task: { option: { id: "paani", creatorNotes: "Recite the whole piece." }, recitation: { textId: "paani-baawni" } },
+      });
+      expect(JSON.stringify(job.request)).not.toContain("user1/2026-10-18/a.mp4\"");
+      expect(await v.claimJob(["recitation"])).toBeNull(); // leased
+
+      // 25 of 29 heard and in order: PASS, whatever the worker suggested.
+      const body = completed(job.jobId, 25);
+      body.result!.suggestedOutcome = "UNCERTAIN";
+      expect(await v.finishJob(job.jobId, job.leaseToken, body)).toEqual({ jobId: job.jobId, status: "done", duplicate: false });
+      const s = await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1);
+      expect(s.verdict).toMatchObject({ result: "PASS", count: 25, model: "paani-mms-fa-int8@1" });
+      expect(s.verdict!.findings![0]).toBe("Not heard: s26, s27, s28, s29");
+
+      expect(await v.finishJob(job.jobId, job.leaseToken, body)).toEqual({ jobId: job.jobId, status: "done", duplicate: true });
+      const m = await v.recitalMetrics("user1", "tree_plantation", "evt1", "part1", 1);
+      expect(m).toMatchObject({ kind: "recitation", stanzasHeard: 25 });
+      expect((m!.perStanza as unknown[]).length).toBe(29);
+      await expect(v.finishJob(job.jobId, job.leaseToken, completed(job.jobId, 5))).rejects.toMatchObject({ statusCode: 409 });
+    });
+
+    test("heartbeats keep the lease; a stale token gets 409; a lost lease goes to the next worker", async () => {
+      const clock = { t: new Date("2026-10-18T10:00:00Z") };
+      const { v, env } = await recitationReady(clock);
+      await v.submit("user1", "tree_plantation", "v1", env(1));
+      await v.idle();
+      const job = (await v.claimJob(["recitation"]))!;
+      clock.t = new Date("2026-10-18T10:25:00Z");
+      expect(await v.heartbeatJob(job.jobId, job.leaseToken)).toEqual({ jobId: job.jobId, leaseUntil: "2026-10-18T10:55:00.000Z" });
+      await expect(v.heartbeatJob(job.jobId, "not-the-token")).rejects.toMatchObject({ statusCode: 409 });
+      clock.t = new Date("2026-10-18T10:50:00Z");
+      expect(await v.claimJob(["recitation"])).toBeNull(); // still alive thanks to the heartbeat
+      clock.t = new Date("2026-10-18T11:00:00Z");
+      await expect(v.heartbeatJob(job.jobId, job.leaseToken)).rejects.toMatchObject({ statusCode: 409 });
+      const second = (await v.claimJob(["recitation"]))!;
+      expect(second).toMatchObject({ jobId: job.jobId, attempt: 2 });
+      await expect(v.finishJob(job.jobId, job.leaseToken, completed(job.jobId, 29))).rejects.toMatchObject({ statusCode: 409 });
+      await expect(v.finishJob(job.jobId, second.leaseToken, completed("abc:ml.recitation", 29))).rejects.toMatchObject({ statusCode: 400 });
+      await expect(v.heartbeatJob("abc:ml.recitation", second.leaseToken)).rejects.toMatchObject({ statusCode: 404 });
+      expect((await v.finishJob(job.jobId, second.leaseToken, completed(job.jobId, 8))).status).toBe("done");
+      expect((await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1)).verdict!.result).toBe("FAIL");
+    });
+
+    test("retryable errors requeue up to 3 attempts; a permanent error is UNCERTAIN at once", async () => {
+      const clock = { t: new Date("2026-10-18T10:00:00Z") };
+      const { v, env } = await recitationReady(clock);
+      await v.submit("user1", "tree_plantation", "v1", env(1));
+      await v.idle();
+      const a = (await v.claimJob(["recitation"]))!;
+      expect((await v.finishJob(a.jobId, a.leaseToken, failedWith(a.jobId, "retryable_error"))).status).toBe("requeued");
+      const b = (await v.claimJob(["recitation"]))!;
+      expect(b).toMatchObject({ jobId: a.jobId, attempt: 2 });
+      expect((await v.finishJob(b.jobId, b.leaseToken, failedWith(b.jobId, "permanent_error"))).status).toBe("done");
+      const s = await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1);
+      expect(s.verdict).toMatchObject({ result: "UNCERTAIN" });
+      expect(s.verdict!.reasons[0]).toMatch(/could not check the video: MEDIA_UNREADABLE/);
+    });
+
+    test("no sound track (flag NO_AUDIO_TRACK) fails with the usual advice, no retries", async () => {
+      const clock = { t: new Date("2026-10-18T10:00:00Z") };
+      const { v, env } = await recitationReady(clock);
+      await v.submit("user1", "tree_plantation", "v1", env(1));
+      await v.idle();
+      const job = (await v.claimJob(["recitation"]))!;
+      const body = completed(job.jobId, 0, { perStanza: [] }, ["NO_AUDIO_TRACK"]);
+      body.result!.reasons = [{ code: "NO_SPEECH", text: { en: "the video has no sound track", hi: "" } }];
+      expect((await v.finishJob(job.jobId, job.leaseToken, body)).status).toBe("done");
+      const s = await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1);
+      expect(s.verdict).toMatchObject({ result: "FAIL" });
+      expect(s.verdict!.reasons[0]).toMatch(/no sound/);
+    });
+
+    test("gaze in the metrics still turns a PASS into UNCERTAIN", async () => {
+      const clock = { t: new Date("2026-10-18T10:00:00Z") };
+      const { v, env } = await recitationReady(clock);
+      await v.submit("user1", "tree_plantation", "v1", env(1));
+      await v.idle();
+      const job = (await v.claimJob(["recitation"]))!;
+      const body = completed(job.jobId, 26, { gaze: { facePct: 95, awayPct: 48, noFace: false, flag: true } });
+      await v.finishJob(job.jobId, job.leaseToken, body);
+      expect((await v.status("user1", "tree_plantation", "v1", "evt1", "part1", 1)).verdict!.result).toBe("UNCERTAIN");
+    });
   });
 });
 

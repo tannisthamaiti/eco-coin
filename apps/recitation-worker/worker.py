@@ -1,7 +1,7 @@
 """Paani Baawni recitation checker.
 
-Asks the eco-coin API for the next submitted recitation, downloads each clip from its public
-URL, and checks that the clip is the stanza it claims to be, by forced alignment (Meta MMS,
+Leases the next submitted recitation from the eco-coin API (ML verifier contract v1), downloads
+the video from its signed link, and checks that the clip is the stanza it claims to be, by forced alignment (Meta MMS,
 int8, CPU only), then posts the result back to the API.
 
 For each clip the stanza's own text is aligned to the audio, and so are DECOYS other stanzas.
@@ -15,7 +15,8 @@ The result promise to the user is 24 hours, so this runs one attempt at a time o
 optionally only inside a nightly WINDOW, and never needs more than one model in memory.
 
 Modes:
-  python worker.py                         run the queue loop (needs API_BASE and RECITATION_WORKER_SECRET)
+  python worker.py                         run the queue loop (needs ML_API_BASE or API_BASE, and ML_WORKER_SECRET
+                                           or RECITATION_WORKER_SECRET)
   python worker.py selftest a.wav s06 ...  score local clips against stanza ids, no DB or R2
   python worker.py selftest-full v.mp4     check one whole recital (lyrics, then gaze), no API
 
@@ -23,13 +24,17 @@ Whole-recital jobs also get a gaze check (gaze.py) after the lyrics check: how m
 the time the singer looked away from the camera, as a sign of reading the words. They also
 send a sound fingerprint (audioprint.py) so the API can tell the same recording sent again.
 """
+import hashlib
+import hmac
 import json
+import math
 import os
 import random
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import unicodedata
@@ -242,43 +247,75 @@ class Checker:
         return outcome, results, in_order
 
 
-# ---------- queue, through the API ----------
+# ---------- queue, through the API (ML verifier contract v1) ----------
 #
-# The worker never touches the database: it asks the API for the next job and posts the
-# result back (POST /recitations/worker/claim, POST /recitations/worker/:id/result), with
-# RECITATION_WORKER_SECRET as a bearer token. Clips arrive as public URLs, so the worker
-# holds no storage credentials either.
+# The worker never touches the database: it leases the next job from the API, sends a
+# heartbeat every HEARTBEAT_SECONDS while it works, and posts a CheckResult once:
+#
+#   POST /ml/v1/jobs/claim            {kinds: ["recitation"], max: 1}   -> 200 {jobs: [...]} or 204
+#   POST /ml/v1/jobs/<jobId>/heartbeat {leaseToken}                      -> 409 once the lease is lost
+#   POST /ml/v1/jobs/<jobId>/result    {leaseToken, result: CheckResult} -> first write wins
+#
+# Every call is signed: X-Tapatap-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>.
+# The video arrives as a signed link, so the worker holds no storage credentials. Our
+# pass/fail thresholds live on the API; the worker reports metrics and a suggestion.
 
-API_BASE = ENV("API_BASE", "http://127.0.0.1:3006/api/v1").rstrip("/")
+ML_API_BASE = (ENV("ML_API_BASE") or re.sub(r"/api/v1/?$", "", ENV("API_BASE", "http://127.0.0.1:3006/api/v1"))).rstrip("/")
+HEARTBEAT_SECONDS = int(ENV("HEARTBEAT_SECONDS", "300"))
+MODEL_ID, MODEL_VERSION = "paani-mms-fa-int8", ENV("MODEL_VERSION", "1")
+
+
+def worker_secret():
+    return ENV("ML_WORKER_SECRET") or ENV("RECITATION_WORKER_SECRET", "")
+
+
+class LeaseLost(Exception):
+    """The API answered 409: the lease expired or another worker has the job."""
+
+
+def sign(raw, secret, t=None):
+    t = int(time.time()) if t is None else t
+    mac = hmac.new(secret.encode(), f"{t}.".encode() + raw, hashlib.sha256).hexdigest()
+    return f"t={t},v1={mac}"
 
 
 def api(path, body=None):
+    """Signed POST to the ML routes. Returns the reply's data, or None for 204."""
+    raw = json.dumps(body or {}, ensure_ascii=False).encode()
     req = urllib.request.Request(
-        f"{API_BASE}{path}", method="POST",
-        data=json.dumps(body or {}).encode(),
-        headers={"Authorization": f"Bearer {ENV('RECITATION_WORKER_SECRET', '')}",
-                 "Content-Type": "application/json"},
+        f"{ML_API_BASE}{path}", method="POST", data=raw,
+        headers={"X-Tapatap-Signature": sign(raw, worker_secret()), "Content-Type": "application/json",
+                 "User-Agent": "recitation-worker"},
     )
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
+            if r.status == 204:
+                return None
             return json.loads(r.read())["data"]
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"API {path} answered {e.code}: {e.read()[:300].decode(errors='replace')}") from None
+        text = e.read()[:300].decode(errors="replace")
+        if e.code == 409:
+            raise LeaseLost(text) from None
+        raise RuntimeError(f"API {path} answered {e.code}: {text}") from None
 
 
 def download(url, path):
-    """Public clip URL -> local file, refusing anything over 200 MB."""
+    """Signed video link -> local file, refusing anything over 200 MB."""
     req = urllib.request.Request(url, headers={"User-Agent": "recitation-worker"})
     with urllib.request.urlopen(req, timeout=120) as r, open(path, "wb") as f:
         size = int(r.headers.get("Content-Length") or 0)
         if size > MAX_DOWNLOAD_BYTES:
-            raise ValueError("Clip is larger than 200 MB")
+            raise TooLarge("Video is larger than 200 MB")
         got = 0
         while chunk := r.read(1 << 20):
             got += len(chunk)
             if got > MAX_DOWNLOAD_BYTES:
-                raise ValueError("Clip is larger than 200 MB")
+                raise TooLarge("Video is larger than 200 MB")
             f.write(chunk)
+
+
+class TooLarge(ValueError):
+    """Retrying cannot help: a permanent error."""
 
 
 def in_window(now=None):
@@ -289,48 +326,175 @@ def in_window(now=None):
     return start <= t < end if start < end else (t >= start or t < end)
 
 
-def overall(results):
-    outcomes = {r["outcome"] for r in results}
-    if "error" in outcomes:
-        return "retry"                 # the API re-queues it, or sends it to an officer after too many tries
-    if "borderline" in outcomes:
-        return "review"
-    if "fail" in outcomes:
-        return "failed"
-    return "passed"
+_weights_sha = None
 
 
-def process_full(checker, job):
-    """A whole-recital job: one video, every stanza looked for."""
-    url = job["clips"][0]["url"]
+def weights_sha256():
+    global _weights_sha
+    if _weights_sha is None:
+        h = hashlib.sha256()
+        try:
+            with open(MODEL_PATH, "rb") as f:
+                while chunk := f.read(1 << 22):
+                    h.update(chunk)
+            _weights_sha = h.hexdigest()
+        except OSError:
+            _weights_sha = ""
+    return _weights_sha
+
+
+def utc_now():
+    return datetime.now(ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+STATUS_OF = {"pass": "heard", "borderline": "weak", "fail": "missed", "error": "missed"}
+OUTCOME_OF = {"passed": "PASS", "failed": "FAIL", "review": "UNCERTAIN"}
+
+
+def per_stanza(results):
+    out = []
+    for i, r in enumerate(results, 1):
+        own = r.get("score")
+        item = {"index": i, "stanzaId": r["stanza"][:16], "status": STATUS_OF.get(r["outcome"], "missed"),
+                "score": round(min(1.0, max(0.0, math.exp(own))), 3) if own is not None and own > -99 else 0.0}
+        if own is not None:
+            item["logScore"] = own
+        if r.get("decoyMax") is not None:
+            item["decoyMax"] = r["decoyMax"]
+        if r["outcome"] in ("pass", "borderline") and r.get("seconds") is not None:
+            item["startMs"] = int(r["seconds"] * 1000)
+        out.append(item)
+    return out
+
+
+def reason_of(outcome, heard, total, in_order):
+    if outcome == "passed":
+        return "RECITAL_OK", f"{heard} of {total} stanzas heard, in order.", f"{total} में से {heard} छंद क्रम से सुने गए।"
+    if heard == 0:
+        return "NO_SPEECH", "No stanza of the recitation could be heard.", "पाठ का कोई छंद सुनाई नहीं दिया।"
+    if outcome == "review" and not in_order:
+        return "OUT_OF_ORDER", f"{heard} of {total} stanzas heard, not in the order of the piece.", f"{total} में से {heard} छंद सुने गए, पर क्रम से नहीं।"
+    return "LOW_COVERAGE", f"Only {heard} of {total} stanzas were heard.", f"{total} में से केवल {heard} छंद सुने गए।"
+
+
+def check_result(job_id, outcome, results, in_order, extra, raw, t0):
+    heard = sum(r["outcome"] == "pass" for r in results)
+    total = len(results)
+    code, en, hi = reason_of(outcome, heard, total, in_order)
+    metrics = {"kind": "recitation", "stanzasTotal": total, "stanzasHeard": heard,
+               "coverage": round(heard / total, 4) if total else 0.0, "inOrder": bool(in_order),
+               "perStanza": per_stanza(results), **extra}
+    return {
+        "contractVersion": "1", "jobId": job_id, "status": "completed",
+        "result": {"suggestedOutcome": OUTCOME_OF[outcome], "score": metrics["coverage"],
+                   "reasons": [{"code": code, "text": {"en": en, "hi": hi}}], "metrics": metrics, "flags": []},
+        **footer(raw, t0),
+    }
+
+
+def no_audio_result(job_id, message, t0):
+    return {
+        "contractVersion": "1", "jobId": job_id, "status": "completed",
+        "result": {"suggestedOutcome": "FAIL", "score": 0.0, "flags": ["NO_AUDIO_TRACK"],
+                   "reasons": [{"code": "NO_SPEECH", "text": {"en": message, "hi": "इस वीडियो में आवाज़ नहीं है।"}}],
+                   "metrics": {"kind": "recitation", "stanzasTotal": 0, "stanzasHeard": 0, "coverage": 0.0,
+                               "inOrder": False, "perStanza": []}},
+        **footer(message, t0),
+    }
+
+
+def error_result(job_id, status, code, message, t0):
+    return {"contractVersion": "1", "jobId": job_id, "status": status,
+            "error": {"code": code, "message": message[:1000]}, **footer(message, t0)}
+
+
+def footer(raw, t0):
+    ms = int((time.time() - t0) * 1000)
+    w = weights_sha256()
+    return {"model": {"id": MODEL_ID, "version": MODEL_VERSION, **({"weightsSha256": w} if w else {})},
+            "rawOutputSha256": hashlib.sha256((raw if isinstance(raw, str) else json.dumps(raw, sort_keys=True)).encode()).hexdigest(),
+            "timing": {"inferenceMs": ms}, "cost": {"cpuMs": ms}, "checkedAt": utc_now()}
+
+
+class Heartbeat:
+    """Extends the lease every HEARTBEAT_SECONDS while a job runs; stops when the lease is lost."""
+
+    def __init__(self, job_id, token):
+        self.job_id, self.token = job_id, token
+        self.stop, self.lost = threading.Event(), False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        while not self.stop.wait(HEARTBEAT_SECONDS):
+            try:
+                api(f"/ml/v1/jobs/{self.job_id}/heartbeat", {"leaseToken": self.token})
+            except LeaseLost:
+                self.lost = True
+                log(f"lease lost for {self.job_id}")
+                return
+            except Exception as e:  # a missed heartbeat is not fatal; the lease is 30 min
+                log(f"heartbeat failed for {self.job_id}: {type(e).__name__}: {str(e)[:200]}")
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+
+
+def media_error_code(e):
+    if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403, 404):
+        return "MEDIA_EXPIRED_URL"
+    if isinstance(e, (urllib.error.URLError, TimeoutError, subprocess.TimeoutExpired)):
+        return "TIMEOUT"
+    return "MEDIA_UNREADABLE"
+
+
+def process_job(checker, leased):
+    """One leased whole-recital job: one video, every stanza looked for, one CheckResult back."""
+    job_id, token = leased["jobId"], leased["leaseToken"]
+    url = leased["request"]["evidence"][0]["url"]
     t0 = time.time()
+    with Heartbeat(job_id, token) as hb:
+        try:
+            suffix = os.path.splitext(url.split("?")[0])[1] or ".mp4"
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "recital" + suffix)
+                download(url, path)
+                if has_audio(path) is False:
+                    raise NoAudio("the video has no sound track")
+                audio = decode_audio(path, MAX_FULL_SECONDS)
+                outcome, results, in_order = checker.check_full(audio)
+                extra = {}
+                print_b64 = audio_print_of(audio)
+                del audio
+                if print_b64:
+                    extra["audioPrint"] = print_b64
+                if GAZE and outcome != "failed":
+                    extra["gaze"] = gaze_of(path, results)
+            result = check_result(job_id, outcome, results, in_order, extra,
+                                  {"outcome": outcome, "results": results, "inOrder": in_order}, t0)
+        except NoAudio as e:
+            # Not a retry: the API decides at once (fails it, or checks it under the event's tree option).
+            result = no_audio_result(job_id, f"The video has no sound track ({e}).", t0)
+        except TooLarge as e:
+            result = error_result(job_id, "permanent_error", "MEDIA_UNREADABLE", str(e), t0)
+        except Exception as e:
+            result = error_result(job_id, "retryable_error", media_error_code(e), f"{type(e).__name__}: {str(e)[:300]}", t0)
+    if hb.lost:
+        log(f"recital {job_id}: lease lost while checking; result not sent")
+        return
     try:
-        suffix = os.path.splitext(url.split("?")[0])[1] or ".mp4"
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "recital" + suffix)
-            download(url, path)
-            if has_audio(path) is False:
-                raise NoAudio("the video has no sound track")
-            audio = decode_audio(path, MAX_FULL_SECONDS)
-            outcome, results, in_order = checker.check_full(audio)
-            print_b64 = audio_print_of(audio)
-            del audio
-            body = {"outcome": outcome, "results": results, "inOrder": in_order}
-            if print_b64:
-                body["audioPrint"] = print_b64
-            if GAZE and outcome != "failed":
-                body["gaze"] = gaze_of(path, results)
-    except NoAudio as e:
-        # Not a retry: the API decides at once (fails it, or checks it under the event's tree option).
-        body = {"outcome": "failed", "results": [], "error": f"NO_AUDIO: {e}"}
-    except Exception as e:
-        body = {"outcome": "retry", "results": [], "error": f"{type(e).__name__}: {str(e)[:300]}"}
-    saved = api(f"/recitations/worker/{job['id']}/result", body)
-    heard = sum(r["outcome"] == "pass" for r in body["results"])
-    log(f"recital {job['id']}: {body['outcome']} -> {saved['status']} "
-        f"({heard}/{len(body['results'])} heard, in order {body.get('inOrder')}, "
-        f"gaze {body.get('gaze')}, sound print {len(body.get('audioPrint', '')) * 3 // 16} frames, "
-        f"{time.time() - t0:.0f}s)")
+        saved = api(f"/ml/v1/jobs/{job_id}/result", {"leaseToken": token, "result": result})
+    except LeaseLost as e:
+        log(f"recital {job_id}: result refused (409): {e}")
+        return
+    m = (result.get("result") or {}).get("metrics", {})
+    log(f"recital {job_id} attempt {leased.get('attempt')}: {result['status']} "
+        f"{(result.get('result') or {}).get('suggestedOutcome', (result.get('error') or {}).get('code'))} -> {saved['status']} "
+        f"({m.get('stanzasHeard')}/{m.get('stanzasTotal')} heard, in order {m.get('inOrder')}, "
+        f"gaze {m.get('gaze')}, {time.time() - t0:.0f}s)")
 
 
 def audio_print_of(audio):
@@ -355,37 +519,11 @@ def gaze_of(path, results):
         return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
 
 
-def process(checker, job):
-    if job.get("mode") == "full":
-        return process_full(checker, job)
-    results = []
-    for clip in job["clips"]:
-        stanza, url = clip["stanza"], clip["url"]
-        try:
-            suffix = os.path.splitext(url.split("?")[0])[1] or ".mp4"
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "clip" + suffix)
-                download(url, path)
-                audio = decode_audio(path)
-            results.append(checker.check(audio, stanza, seed=f"{job['id']}:{stanza}"))
-        except Exception as e:  # one bad clip must not lose the others' results
-            results.append({"stanza": stanza, "outcome": "error", "detail": f"{type(e).__name__}: {str(e)[:200]}"})
-
-    outcome = overall(results)
-    error = "; ".join(r["detail"] for r in results if r["outcome"] == "error")[:1000] or None
-    body = {"outcome": outcome, "results": results}
-    if error:
-        body["error"] = error
-    saved = api(f"/recitations/worker/{job['id']}/result", body)
-    log(f"attempt {job['id']}: {outcome} -> {saved['status']} "
-        f"({', '.join(r['stanza'] + '=' + r['outcome'] for r in results)})")
-
-
 def run():
-    if len(ENV("RECITATION_WORKER_SECRET", "")) < 32:
-        raise SystemExit("RECITATION_WORKER_SECRET must be set (32+ characters), the same value as the API's")
+    if len(worker_secret()) < 32:
+        raise SystemExit("ML_WORKER_SECRET (or RECITATION_WORKER_SECRET) must be set, 32+ characters, the same value as the API's")
     checker = Checker()
-    log(f"worker up; api={API_BASE} window={WINDOW or 'always'} "
+    log(f"worker up (contract v1); api={ML_API_BASE} window={WINDOW or 'always'} "
         f"pass>{PASS_SCORE} fail<{FAIL_SCORE} margin>={MIN_MARGIN}")
     while True:
         if not in_window():
@@ -393,10 +531,11 @@ def run():
             continue
         try:
             while in_window():
-                job = api("/recitations/worker/claim")
-                if not job:
+                claimed = api("/ml/v1/jobs/claim", {"kinds": ["recitation"], "max": 1})
+                if not claimed or not claimed.get("jobs"):
                     break
-                process(checker, job)
+                for leased in claimed["jobs"]:
+                    process_job(checker, leased)
         except Exception:
             log("loop error:\n" + traceback.format_exc())
         time.sleep(POLL_SECONDS)
