@@ -89,14 +89,6 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
 .rep-summary p { margin: 0 0 8px; } .rep-summary ul { margin: 0 0 8px; padding-left: 20px; }
 .ask { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .ask select { width: auto; }
-/* RAG search (admins) */
-.rag-ask { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 10px; align-items: end; }
-@media (max-width: 600px) { .rag-ask { grid-template-columns: minmax(0, 1fr); } }
-.rag-hits { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
-.rag-hit { border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; background: var(--bg); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.rag-hit-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; }
-.rag-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; margin: 0; }
-.rag-raw pre { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; max-height: 360px; overflow-y: auto; }
 </style>
 </head>
 <body>
@@ -134,20 +126,6 @@ th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spa
     </div>
     <p class="status" id="rep-status" role="status"></p>
     <div id="rep-out" style="display:flex;flex-direction:column;gap:14px"></div>
-  </section>
-
-  <section class="panel" aria-labelledby="rag-h" id="rag-panel" hidden>
-    <h2 id="rag-h">Ask the knowledge base (RAG)</h2>
-    <p class="muted">Type a question; the RAG search returns the closest passages from its documents. Only admins see this.</p>
-    <form id="rag-form" class="rag-ask">
-      <label for="rag-q">Question<textarea id="rag-q" rows="2" maxlength="2000" required placeholder="e.g. What porosity was measured in the Mishrif?"></textarea></label>
-      <label for="rag-k">Results (k)<select id="rag-k">
-        <option>1</option><option>3</option><option selected>5</option><option>10</option><option>20</option>
-      </select></label>
-      <div class="actions" style="grid-column:1/-1"><button id="rag-go" type="submit">Search</button></div>
-    </form>
-    <p class="status" id="rag-status" role="status"></p>
-    <div id="rag-out" style="display:flex;flex-direction:column;gap:12px"></div>
   </section>
 
   <section class="panel help-box" id="help-view" role="dialog" aria-labelledby="help-h" hidden>
@@ -262,7 +240,6 @@ function showApp(user) {
   $("who").textContent = user.username; $("who-role").textContent = user.role;
   $("org-panel").hidden = user.role !== "admin";
   $("rep-panel").hidden = user.role !== "admin";
-  $("rag-panel").hidden = user.role !== "admin";
   $("login-view").hidden = true; $("app").hidden = false;
   drawHist();
   loadEvents();
@@ -730,64 +707,6 @@ $("rep-dl").onclick = () => {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
-
-// ---------- RAG search (admins; /api/rag-query holds the RAG key)
-// The service's reply shape may vary, so look for a list of hits under the
-// usual names and, in each hit, for the passage text, score and source.
-const RAG_LIST_KEYS = ["results", "matches", "hits", "documents", "chunks", "contexts", "sources", "data"];
-const RAG_TEXT_KEYS = ["text", "content", "chunk", "page_content", "passage", "document", "snippet"];
-const RAG_SCORE_KEYS = ["score", "similarity", "relevance", "distance"];
-const RAG_SRC_KEYS = ["source", "title", "file", "filename", "doc_id", "document_id", "url", "id"];
-const pick = (o, keys) => { for (const k of keys) if (o && o[k] != null && o[k] !== "") return [k, o[k]]; return [null, null]; };
-function ragHits(r) {
-  if (Array.isArray(r)) return r;
-  for (const k of RAG_LIST_KEYS) if (Array.isArray(r?.[k])) return r[k];
-  return null;
-}
-function drawRag(r) {
-  const out = [];
-  const [, answer] = pick(r, ["answer", "response", "summary"]);
-  if (typeof answer === "string") out.push(`<div class="rep-summary"><b>Answer</b>${md(answer)}</div>`);
-  const hits = ragHits(r);
-  if (hits) {
-    out.push(`<p class="muted" style="margin:0">${hits.length} result${hits.length === 1 ? "" : "s"}</p>`);
-    out.push(`<ol class="rag-hits">${hits.map((h, i) => {
-      if (typeof h === "string") return `<li class="rag-hit"><p class="rag-text">${esc(h)}</p></li>`;
-      const meta = h.metadata && typeof h.metadata === "object" ? h.metadata : {};
-      const [, text] = pick(h, RAG_TEXT_KEYS);
-      const [sk, score] = pick(h, RAG_SCORE_KEYS);
-      const src = pick(h, RAG_SRC_KEYS)[1] ?? pick(meta, RAG_SRC_KEYS)[1];
-      const page = h.page ?? meta.page ?? meta.page_number;
-      const extra = Object.entries(meta).filter(([k, v]) => v != null && typeof v !== "object" && !RAG_SRC_KEYS.includes(k) && k !== "page" && k !== "page_number")
-        .slice(0, 6).map(([k, v]) => `${k}: ${v}`).join(" · ");
-      const scoreTxt = typeof score === "number" ? `${sk} ${score.toFixed(3)}` : score != null ? `${sk} ${score}` : "";
-      return `<li class="rag-hit">
-        <div class="rag-hit-head"><b>#${i + 1}${src != null ? " · " + esc(String(src)) : ""}${page != null ? ", p. " + esc(String(page)) : ""}</b><span class="meta">${esc(scoreTxt)}</span></div>
-        <p class="rag-text">${esc(typeof text === "string" ? text : JSON.stringify(text ?? h, null, 2))}</p>
-        ${extra ? `<span class="meta">${esc(extra)}</span>` : ""}
-      </li>`;
-    }).join("")}</ol>`);
-  } else if (typeof answer !== "string") {
-    out.push(`<p class="muted" style="margin:0">The service answered, but not with a list of results. Its full reply is below.</p>`);
-  }
-  out.push(`<details class="rag-raw"${hits || typeof answer === "string" ? "" : " open"}><summary class="muted">Full reply (JSON)</summary><pre>${esc(JSON.stringify(r, null, 2))}</pre></details>`);
-  $("rag-out").innerHTML = out.join("");
-}
-$("rag-form").onsubmit = async (e) => {
-  e.preventDefault();
-  const q = $("rag-q").value.trim();
-  if (!q) return;
-  const btn = $("rag-go");
-  btn.disabled = true;
-  say($("rag-status"), "Searching...");
-  try {
-    const r = await api("/api/rag-query", { method: "POST", body: JSON.stringify({ query: q, k: Number($("rag-k").value) }) });
-    drawRag(r);
-    say($("rag-status"), "");
-  } catch (err) { $("rag-out").innerHTML = ""; say($("rag-status"), err.message, true); }
-  finally { btn.disabled = false; }
-};
-$("rag-q").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("rag-form").requestSubmit(); };
 
 $("sub-date").value = new Date().toISOString().slice(0, 10);
 setOptions(EXAMPLE);
